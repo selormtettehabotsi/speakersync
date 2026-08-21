@@ -3,7 +3,7 @@ from __future__ import annotations
 import argparse
 import sys
 
-from . import audio, profiles, routing
+from . import audio, bluetooth, profiles, routing
 from .errors import SpeakerSyncError
 
 EXIT_OK = 0
@@ -37,6 +37,16 @@ def build_parser() -> argparse.ArgumentParser:
     )
     apply_parser.add_argument("--name", metavar="PROFILE", help="Save the result as a profile")
     apply_parser.add_argument(
+        "--base-latency",
+        type=float,
+        metavar="MS",
+        help=(
+            "Loopback latency floor in ms, added to every offset. Defaults to "
+            f"{routing.BASE_LATENCY_MS}, rising to {routing.CONTENDED_BASE_LATENCY_MS} "
+            "when one Bluetooth adapter carries more than one stream."
+        ),
+    )
+    apply_parser.add_argument(
         "--dry-run",
         action="store_true",
         help="Print the pactl commands without running them",
@@ -44,6 +54,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     load_parser = sub.add_parser("load", help="Apply a saved profile")
     load_parser.add_argument("name")
+    load_parser.add_argument("--base-latency", type=float, metavar="MS")
     load_parser.add_argument("--dry-run", action="store_true")
 
     sub.add_parser("profiles", help="List saved profiles")
@@ -58,26 +69,52 @@ def cmd_devices() -> int:
     if not sinks:
         print("No outputs found. Check that a sound server is running.")
         return EXIT_OK
+    mapping = bluetooth.device_adapters()
     width = max(len(s.name) for s in sinks)
     for sink in sinks:
-        print(f"{sink.name:<{width}}  {sink.kind}")
+        adapter = bluetooth.adapter_for_sink(sink.name, mapping)
+        suffix = f"  {adapter}" if adapter else ""
+        print(f"{sink.name:<{width}}  {sink.kind}{suffix}")
     return EXIT_OK
+
+
+def _print_advisories(sinks: list[str]) -> None:
+    for message in bluetooth.collect_advisories(sinks):
+        print(f"warning: {message}", file=sys.stderr)
+
+
+def _run_route(
+    sinks: list[str], delays: list[float], override: float | None, dry_run: bool, name: str
+) -> profiles.State | None:
+    """Resolve the latency floor, then either print the plan or apply it."""
+    floor = routing.resolve_base_latency(sinks, override)
+    if dry_run:
+        print(f"# base latency: {floor.base_ms:g}ms ({floor.reason})")
+        for command in routing.plan(sinks, delays, floor.base_ms):
+            print(command)
+        _print_advisories(sinks)
+        return None
+
+    state = routing.apply(sinks, delays, base_ms=floor.base_ms, profile_name=name)
+    print(f"Routing to {len(state.sinks)} output(s) via '{state.virtual_sink}'.")
+    for sink, delay in zip(state.sinks, state.delays, strict=True):
+        print(f"  {sink}  +{delay:g}ms")
+    print(f"Base latency: {floor.base_ms:g}ms ({floor.reason})")
+    _print_advisories(sinks)
+    return state
 
 
 def cmd_apply(args: argparse.Namespace) -> int:
     delays = args.delays if args.delays is not None else [0.0] * len(args.sinks)
-    if args.dry_run:
-        for command in routing.plan(args.sinks, delays):
-            print(command)
-        return EXIT_OK
-
-    state = routing.apply(args.sinks, delays, profile_name=args.name or "")
-    print(f"Routing to {len(state.sinks)} output(s) via '{state.virtual_sink}'.")
-    for sink, delay in zip(state.sinks, state.delays, strict=True):
-        print(f"  {sink}  +{delay:g}ms")
-    if args.name:
+    state = _run_route(args.sinks, delays, args.base_latency, args.dry_run, args.name or "")
+    if state is not None and args.name:
         profiles.save_profile(
-            profiles.Profile(name=args.name, sinks=list(args.sinks), delays=list(delays))
+            profiles.Profile(
+                name=args.name,
+                sinks=list(args.sinks),
+                delays=list(delays),
+                base_latency_ms=args.base_latency,
+            )
         )
         print(f"Saved profile '{args.name}'.")
     return EXIT_OK
@@ -85,12 +122,10 @@ def cmd_apply(args: argparse.Namespace) -> int:
 
 def cmd_load(args: argparse.Namespace) -> int:
     profile = profiles.get_profile(args.name)
-    if args.dry_run:
-        for command in routing.plan(profile.sinks, profile.delays):
-            print(command)
-        return EXIT_OK
-    state = routing.apply(profile.sinks, profile.delays, profile_name=profile.name)
-    print(f"Applied profile '{profile.name}' to {len(state.sinks)} output(s).")
+    override = args.base_latency if args.base_latency is not None else profile.base_latency_ms
+    state = _run_route(profile.sinks, profile.delays, override, args.dry_run, profile.name)
+    if state is not None:
+        print(f"Applied profile '{profile.name}'.")
     return EXIT_OK
 
 
@@ -117,6 +152,7 @@ def cmd_status() -> int:
         print(f"Profile: {state.profile}")
     for sink, delay in zip(state.sinks, state.delays, strict=True):
         print(f"  {sink}  +{delay:g}ms")
+    print(f"Base latency: {state.base_latency_ms:g}ms")
     print(f"Modules: {', '.join(str(i) for i in state.module_indices)}")
     print(
         "Alignment is measured once and drifts over time. "

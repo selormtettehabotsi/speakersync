@@ -1,0 +1,206 @@
+from __future__ import annotations
+
+from speakersync import bluetooth
+
+BUSCTL_TREE = """/org/bluez
+/org/bluez/hci0
+/org/bluez/hci0/dev_AC_12_2F_00_11_22
+/org/bluez/hci0/dev_00_1B_66_AA_BB_CC
+/org/bluez/hci1
+/org/bluez/hci1/dev_11_22_33_44_55_66
+"""
+
+PACTL_SINKS = """Sink #52
+\tState: RUNNING
+\tName: bluez_output.AC_12_2F_00_11_22.1
+\tDescription: Speaker One
+\tProperties:
+\t\tdevice.api = "bluez5"
+\t\tapi.bluez5.codec = "ldac"
+\t\tapi.bluez5.transport = "a2dp-sink"
+
+Sink #53
+\tState: SUSPENDED
+\tName: alsa_output.pci-0000_00_1f.3.analog-stereo
+\tDescription: Built-in Audio
+\tProperties:
+\t\tdevice.api = "alsa"
+
+Sink #54
+\tState: RUNNING
+\tName: bluez_output.11_22_33_44_55_66.1
+\tProperties:
+\t\tapi.bluez5.codec = "sbc"
+"""
+
+BT_A = "bluez_output.AC_12_2F_00_11_22.1"
+BT_B = "bluez_output.00_1B_66_AA_BB_CC.1"
+BT_C = "bluez_output.11_22_33_44_55_66.1"
+WIRED = "alsa_output.pci-0000_00_1f.3.analog-stereo"
+
+MAPPING = {
+    "AC_12_2F_00_11_22": "hci0",
+    "00_1B_66_AA_BB_CC": "hci0",
+    "11_22_33_44_55_66": "hci1",
+}
+
+
+def test_parse_dbus_paths_maps_devices_to_adapters():
+    assert bluetooth.parse_dbus_paths(BUSCTL_TREE) == MAPPING
+
+
+def test_parse_dbus_paths_ignores_adapter_and_root_paths():
+    assert bluetooth.parse_dbus_paths("/org/bluez\n/org/bluez/hci0\n") == {}
+
+
+def test_mac_from_sink_name():
+    assert bluetooth.mac_from_sink_name(BT_A) == "AC_12_2F_00_11_22"
+    assert bluetooth.mac_from_sink_name(WIRED) == ""
+
+
+def test_is_bluetooth_sink():
+    assert bluetooth.is_bluetooth_sink(BT_A)
+    assert not bluetooth.is_bluetooth_sink(WIRED)
+
+
+def test_adapter_for_sink():
+    assert bluetooth.adapter_for_sink(BT_A, MAPPING) == "hci0"
+    assert bluetooth.adapter_for_sink(BT_C, MAPPING) == "hci1"
+    assert bluetooth.adapter_for_sink(WIRED, MAPPING) == ""
+
+
+def test_parse_hciconfig_adapters():
+    text = "hci1:\tType: Primary  Bus: USB\n\tBD Address: 11:22\nhci0:\tType: Primary  Bus: PCI\n"
+
+    assert bluetooth.parse_hciconfig_adapters(text) == ["hci1", "hci0"]
+
+
+def test_parse_sink_codecs_reads_bluez_properties():
+    codecs = bluetooth.parse_sink_codecs(PACTL_SINKS)
+
+    assert codecs == {BT_A: "ldac", BT_C: "sbc"}
+    assert WIRED not in codecs
+
+
+def test_parse_sink_codecs_handles_empty_output():
+    assert bluetooth.parse_sink_codecs("") == {}
+
+
+def test_codec_bitrate_lookup():
+    assert bluetooth.codec_bitrate("SBC") == 328
+    assert bluetooth.codec_bitrate("aptx-hd") == 576
+    assert bluetooth.codec_bitrate("unknown-codec") is None
+
+
+def test_parse_nmcli_wifi_detects_24ghz():
+    text = "IN-USE  FREQ\n*       2437 MHz\n        5180 MHz\n"
+
+    assert bluetooth.parse_nmcli_wifi(text) is True
+
+
+def test_parse_nmcli_wifi_detects_5ghz():
+    text = "IN-USE  FREQ\n        2437 MHz\n*       5180 MHz\n"
+
+    assert bluetooth.parse_nmcli_wifi(text) is False
+
+
+def test_parse_nmcli_wifi_returns_none_when_nothing_in_use():
+    assert bluetooth.parse_nmcli_wifi("IN-USE  FREQ\n        2437 MHz\n") is None
+
+
+def test_group_by_adapter_splits_across_radios():
+    groups = bluetooth.group_by_adapter([BT_A, BT_B, BT_C, WIRED], MAPPING)
+
+    assert groups == {"hci0": [BT_A, BT_B], "hci1": [BT_C]}
+
+
+def test_unknown_adapter_sinks_are_assumed_to_share_a_radio():
+    groups = bluetooth.group_by_adapter([BT_A, BT_B], {})
+
+    assert groups == {"": [BT_A, BT_B]}
+
+
+def test_contended_adapters_ignores_adapters_carrying_one_stream():
+    assert bluetooth.contended_adapters([BT_A, BT_C, WIRED], MAPPING) == {}
+    assert bluetooth.contended_adapters([BT_A, BT_B], MAPPING) == {"hci0": [BT_A, BT_B]}
+
+
+def test_no_advisories_when_streams_are_on_separate_adapters():
+    assert bluetooth.advisories([BT_A, BT_C], MAPPING, {}, wifi_24ghz=True, adapter_count=2) == []
+
+
+def test_no_advisories_for_a_single_bluetooth_target():
+    assert bluetooth.advisories([BT_A, WIRED], MAPPING, {}, wifi_24ghz=True, adapter_count=1) == []
+
+
+def test_advisory_suggests_second_adapter_when_only_one_is_present():
+    messages = bluetooth.advisories(
+        [BT_A, BT_B], MAPPING, {}, wifi_24ghz=False, adapter_count=1
+    )
+
+    assert any("hci1" in m and "USB" in m for m in messages)
+
+
+def test_advisory_omits_adapter_suggestion_when_a_second_already_exists():
+    messages = bluetooth.advisories(
+        [BT_A, BT_B], MAPPING, {}, wifi_24ghz=False, adapter_count=2
+    )
+
+    assert not any("USB Bluetooth adapter" in m for m in messages)
+
+
+def test_high_bitrate_codec_triggers_sbc_recommendation():
+    codecs = {BT_A: "ldac", BT_B: "sbc"}
+
+    messages = bluetooth.advisories(
+        [BT_A, BT_B], MAPPING, codecs, wifi_24ghz=False, adapter_count=1
+    )
+
+    joined = "\n".join(messages)
+    assert "ldac" in joined
+    assert bluetooth.SBC_CONFIG_PATH in joined
+    assert "bluez5.codecs = [ sbc ]" in joined
+
+
+def test_two_low_bitrate_codecs_get_no_sbc_recommendation():
+    codecs = {BT_A: "sbc", BT_B: "aac"}
+
+    messages = bluetooth.advisories(
+        [BT_A, BT_B], MAPPING, codecs, wifi_24ghz=False, adapter_count=2
+    )
+
+    assert not any(bluetooth.SBC_CONFIG_PATH in m for m in messages)
+
+
+def test_three_streams_on_one_adapter_is_called_out():
+    mapping = dict(MAPPING, **{"11_22_33_44_55_66": "hci0"})
+
+    messages = bluetooth.advisories(
+        [BT_A, BT_B, BT_C], mapping, {}, wifi_24ghz=False, adapter_count=1
+    )
+
+    assert any("3 Bluetooth sinks" in m and "rarely acceptable" in m for m in messages)
+
+
+def test_24ghz_wifi_is_flagged_when_streams_contend():
+    messages = bluetooth.advisories(
+        [BT_A, BT_B], MAPPING, {}, wifi_24ghz=True, adapter_count=2
+    )
+
+    assert any("5GHz" in m for m in messages)
+
+
+def test_5ghz_wifi_is_not_flagged():
+    messages = bluetooth.advisories(
+        [BT_A, BT_B], MAPPING, {}, wifi_24ghz=False, adapter_count=2
+    )
+
+    assert not any("5GHz" in m for m in messages)
+
+
+def test_probe_returns_empty_string_when_binary_is_missing():
+    assert bluetooth._probe(["definitely-not-a-real-binary-xyz"]) == ""
+
+
+def test_collect_advisories_is_silent_without_two_bluetooth_sinks():
+    assert bluetooth.collect_advisories([BT_A, WIRED]) == []

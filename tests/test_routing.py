@@ -38,6 +38,69 @@ def fake_pactl():
         yield mock.Mock(unload=unload, set_default=set_default)
 
 
+BT_A = "bluez_output.AC_12_2F_00_11_22.1"
+BT_B = "bluez_output.00_1B_66_AA_BB_CC.1"
+WIRED = "alsa_output.analog-stereo"
+ONE_ADAPTER = {"AC_12_2F_00_11_22": "hci0", "00_1B_66_AA_BB_CC": "hci0"}
+TWO_ADAPTERS = {"AC_12_2F_00_11_22": "hci0", "00_1B_66_AA_BB_CC": "hci1"}
+
+
+def test_base_latency_defaults_to_20ms():
+    floor = routing.resolve_base_latency([BT_A, WIRED], mapping=ONE_ADAPTER)
+
+    assert floor.base_ms == 20
+    assert floor.reason == "default"
+
+
+def test_base_latency_rises_when_one_adapter_carries_two_streams():
+    floor = routing.resolve_base_latency([BT_A, BT_B], mapping=ONE_ADAPTER)
+
+    assert floor.base_ms == 80
+    assert "hci0" in floor.reason
+
+
+def test_base_latency_stays_low_across_two_adapters():
+    floor = routing.resolve_base_latency([BT_A, BT_B], mapping=TWO_ADAPTERS)
+
+    assert floor.base_ms == 20
+
+
+def test_base_latency_rises_when_the_adapter_cannot_be_identified():
+    floor = routing.resolve_base_latency([BT_A, BT_B], mapping={})
+
+    assert floor.base_ms == 80
+
+
+def test_explicit_override_wins_over_automatic_floor():
+    floor = routing.resolve_base_latency([BT_A, BT_B], override=15, mapping=ONE_ADAPTER)
+
+    assert floor.base_ms == 15
+    assert floor.reason == "set with --base-latency"
+
+
+def test_override_of_zero_is_respected():
+    floor = routing.resolve_base_latency([BT_A, BT_B], override=0, mapping=ONE_ADAPTER)
+
+    assert floor.base_ms == 0
+
+
+def test_plan_uses_the_given_base_latency():
+    commands = routing.plan([BT_A, BT_B], [0, 40], base_ms=80)
+
+    assert "latency_msec=80 " in commands[1]
+    assert "latency_msec=120 " in commands[2]
+
+
+def test_apply_persists_the_base_latency(fake_pactl):
+    with mock.patch(
+        "speakersync.audio.list_sinks",
+        side_effect=lambda include_virtual=False: [audio.Sink(index="0", name=n) for n in [BT_A]],
+    ):
+        routing.apply([BT_A], [0], base_ms=80)
+
+    assert profiles.load_state().base_latency_ms == 80
+
+
 def test_plan_for_one_target():
     commands = routing.plan(["alsa_output.analog-stereo"], [0])
 

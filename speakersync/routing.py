@@ -1,10 +1,49 @@
 from __future__ import annotations
 
-from . import audio, profiles
+from dataclasses import dataclass
+
+from . import audio, bluetooth, profiles
 from .audio import VIRTUAL_SINK_DESCRIPTION, VIRTUAL_SINK_NAME
 from .errors import PactlCommandError, RoutingError
 
 BASE_LATENCY_MS = 20
+# Two A2DP streams on one radio jitter against each other. Extra buffering is
+# the most effective mitigation available from inside this tool.
+CONTENDED_BASE_LATENCY_MS = 80
+
+
+@dataclass(frozen=True)
+class LatencyFloor:
+    base_ms: float
+    reason: str
+
+
+def resolve_base_latency(
+    sinks: list[str],
+    override: float | None = None,
+    mapping: dict[str, str] | None = None,
+) -> LatencyFloor:
+    """Choose the loopback latency floor for a route.
+
+    An explicit --base-latency always wins. Otherwise the floor rises when a
+    route asks one Bluetooth adapter to carry more than one stream.
+    """
+    if override is not None:
+        return LatencyFloor(base_ms=override, reason="set with --base-latency")
+
+    if mapping is None:
+        mapping = bluetooth.device_adapters()
+    contended = bluetooth.contended_adapters(sinks, mapping)
+    if not contended:
+        return LatencyFloor(base_ms=BASE_LATENCY_MS, reason="default")
+
+    adapter = sorted(contended)[0]
+    where = f"adapter {adapter}" if adapter else "one adapter"
+    count = len(contended[adapter])
+    return LatencyFloor(
+        base_ms=CONTENDED_BASE_LATENCY_MS,
+        reason=f"raised for {count} Bluetooth sinks sharing {where}",
+    )
 
 
 def _validate(sinks: list[str], delays: list[float]) -> None:
@@ -20,7 +59,9 @@ def _validate(sinks: list[str], delays: list[float]) -> None:
         )
 
 
-def plan(sinks: list[str], delays: list[float]) -> list[str]:
+def plan(
+    sinks: list[str], delays: list[float], base_ms: float = BASE_LATENCY_MS
+) -> list[str]:
     """Return the pactl command sequence that `apply` would run."""
     _validate(sinks, delays)
     commands = [
@@ -36,7 +77,7 @@ def plan(sinks: list[str], delays: list[float]) -> list[str]:
                 "module-loopback",
                 source=f"{VIRTUAL_SINK_NAME}.monitor",
                 sink=sink,
-                latency_msec=int(BASE_LATENCY_MS + delay),
+                latency_msec=int(base_ms + delay),
                 sink_dont_move="true",
             )
         )
@@ -44,7 +85,12 @@ def plan(sinks: list[str], delays: list[float]) -> list[str]:
     return commands
 
 
-def apply(sinks: list[str], delays: list[float], profile_name: str = "") -> profiles.State:
+def apply(
+    sinks: list[str],
+    delays: list[float],
+    base_ms: float = BASE_LATENCY_MS,
+    profile_name: str = "",
+) -> profiles.State:
     _validate(sinks, delays)
 
     existing = profiles.load_state()
@@ -75,7 +121,7 @@ def apply(sinks: list[str], delays: list[float], profile_name: str = "") -> prof
                     "module-loopback",
                     source=f"{VIRTUAL_SINK_NAME}.monitor",
                     sink=sink,
-                    latency_msec=int(BASE_LATENCY_MS + delay),
+                    latency_msec=int(base_ms + delay),
                     sink_dont_move="true",
                 )
             )
@@ -89,6 +135,7 @@ def apply(sinks: list[str], delays: list[float], profile_name: str = "") -> prof
         module_indices=indices,
         sinks=list(sinks),
         delays=list(delays),
+        base_latency_ms=base_ms,
         previous_default_sink=previous_default,
         profile=profile_name,
     )

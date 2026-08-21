@@ -31,14 +31,19 @@ class Profile:
     name: str
     sinks: list[str]
     delays: list[float]
+    base_latency_ms: float | None = None
 
     def to_dict(self) -> dict[str, Any]:
-        return {"sinks": self.sinks, "delays": self.delays}
+        data: dict[str, Any] = {"sinks": self.sinks, "delays": self.delays}
+        if self.base_latency_ms is not None:
+            data["base_latency_ms"] = self.base_latency_ms
+        return data
 
     @classmethod
     def from_dict(cls, name: str, data: dict[str, Any]) -> Profile:
         sinks = data.get("sinks")
         delays = data.get("delays")
+        base = data.get("base_latency_ms")
         if not isinstance(sinks, list) or not isinstance(delays, list):
             raise ProfileError(
                 f"Profile '{name}' is malformed",
@@ -52,7 +57,12 @@ class Profile:
                     "'speakersync apply --sinks ... --name " + name + "'"
                 ),
             )
-        return cls(name=name, sinks=[str(s) for s in sinks], delays=[float(d) for d in delays])
+        return cls(
+            name=name,
+            sinks=[str(s) for s in sinks],
+            delays=[float(d) for d in delays],
+            base_latency_ms=float(base) if base is not None else None,
+        )
 
 
 @dataclass
@@ -61,6 +71,7 @@ class State:
     module_indices: list[int] = field(default_factory=list)
     sinks: list[str] = field(default_factory=list)
     delays: list[float] = field(default_factory=list)
+    base_latency_ms: float = 0.0
     previous_default_sink: str = ""
     profile: str = ""
 
@@ -74,6 +85,7 @@ class State:
             module_indices=[int(i) for i in data.get("module_indices", [])],
             sinks=[str(s) for s in data.get("sinks", [])],
             delays=[float(d) for d in data.get("delays", [])],
+            base_latency_ms=float(data.get("base_latency_ms", 0.0)),
             previous_default_sink=str(data.get("previous_default_sink", "")),
             profile=str(data.get("profile", "")),
         )

@@ -10,13 +10,6 @@ SpeakerSync reduces that to one command and a saved profile.
 
 ## Read this before you start
 
-**Two Bluetooth speakers at once will stutter.** A single Bluetooth radio cannot
-carry two A2DP streams reliably. On typical laptop hardware (an Intel
-Wireless-AC 8265 with Bluetooth 4.2, for example) the result is audible
-dropouts. This is a hardware bandwidth limit, not a software problem, and
-SpeakerSync makes no attempt to work around it. The supported reliable
-configuration is **one Bluetooth device plus one wired device**.
-
 **Alignment is measured once, and it drifts.** Bluetooth device clocks wander
 relative to the host clock, so an offset that is correct now will be audibly off
 in an hour or two. SpeakerSync does not do continuous synchronisation and does
@@ -27,6 +20,75 @@ properly.
 
 **Linux only.** SpeakerSync drives `pactl`, which has no Windows or macOS
 equivalent.
+
+## Tuning multiple Bluetooth speakers
+
+Two Bluetooth speakers at once works. Whether it works *well* depends on how
+much radio airtime your streams need.
+
+BlueZ handles multiple simultaneous A2DP connections without complaint. The
+constraint is that one controller has one radio and time-slices between
+connections, so concurrent streams share a practical ceiling of roughly
+1.5 Mbps under EDR, less with interference. A2DP is jitter-sensitive, so
+exceeding that ceiling shows up as dropouts and stuttering rather than a
+connection error.
+
+| Codec   | Bitrate    | Two streams on one radio |
+|---------|------------|--------------------------|
+| SBC     | ~328 kbps  | Usually fine             |
+| AAC     | ~250 kbps  | Usually fine             |
+| aptX    | ~352 kbps  | Marginal                 |
+| aptX HD | ~576 kbps  | Unreliable               |
+| LDAC    | up to 990  | Exceeds ceiling          |
+
+Rules of thumb: two SBC or AAC streams on one adapter are generally workable,
+two high-bitrate streams will drop out, and three or more on one adapter is
+rarely acceptable. Any number spread across separate adapters is fine.
+
+SpeakerSync does not cap the number of Bluetooth targets. It detects the risky
+configurations, warns you, and applies what mitigation it can.
+
+### What the tool does for you
+
+When a route asks one adapter to carry more than one stream, the loopback
+latency floor rises from 20ms to 80ms automatically. The extra buffering
+absorbs scheduling jitter and is the most effective fix available from inside
+the tool. Override it with `--base-latency` if you want to trade buffer for
+responsiveness:
+
+```bash
+speakersync apply --sinks bt_one bt_two --base-latency 120
+```
+
+`speakersync devices` shows which adapter each Bluetooth sink is on, and
+`status` and `--dry-run` both report the latency floor in effect.
+
+### Fix it properly: a second adapter
+
+A second USB Bluetooth adapter removes the contention entirely. BlueZ exposes
+it as `hci1`, and each radio carries its own stream with no time-slicing
+between them. This is the real solution if you want two high-quality streams.
+
+### Or constrain the codec
+
+If a second adapter is not an option, forcing SBC brings both streams under the
+ceiling. Create `~/.config/pipewire/pipewire.conf.d/99-bluetooth-codec.conf`:
+
+```
+context.properties = {
+    bluez5.codecs = [ sbc ]
+}
+```
+
+Then restart PipeWire. SpeakerSync suggests this when it sees a high-bitrate
+codec on a contended adapter, but never writes the file for you: it changes
+Bluetooth behaviour system-wide, well beyond this tool's scope.
+
+### Check your WiFi band
+
+2.4GHz WiFi shares spectrum with Bluetooth, and contention there is a common
+cause of stuttering that looks like a SpeakerSync bug. If your access point is
+on 2.4GHz, moving it to 5GHz is worth trying before you blame the audio stack.
 
 ## Install
 
@@ -112,7 +174,9 @@ your previous default output.
 control, which is the entire point of this tool. One `module-loopback` per
 target is the correct primitive.
 
-A 20ms floor is applied to every loopback on top of the offset you give.
+A latency floor is applied to every loopback on top of the offset you give:
+20ms normally, or 80ms when one Bluetooth adapter is carrying more than one
+stream. Set it yourself with `--base-latency`.
 
 ## Configuration
 
