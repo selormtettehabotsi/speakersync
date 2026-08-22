@@ -84,7 +84,12 @@ def _print_advisories(sinks: list[str]) -> None:
 
 
 def _run_route(
-    sinks: list[str], delays: list[float], override: float | None, dry_run: bool, name: str
+    sinks: list[str],
+    delays: list[float],
+    override: float | None,
+    dry_run: bool,
+    name: str,
+    offsets_source: str = profiles.OFFSETS_MANUAL,
 ) -> profiles.State | None:
     """Resolve the latency floor, then either print the plan or apply it."""
     floor = routing.resolve_base_latency(sinks, override)
@@ -95,7 +100,13 @@ def _run_route(
         _print_advisories(sinks)
         return None
 
-    state = routing.apply(sinks, delays, base_ms=floor.base_ms, profile_name=name)
+    state = routing.apply(
+        sinks,
+        delays,
+        base_ms=floor.base_ms,
+        profile_name=name,
+        offsets_source=offsets_source,
+    )
     print(f"Routing to {len(state.sinks)} output(s) via '{state.virtual_sink}'.")
     for sink, delay in zip(state.sinks, state.delays, strict=True):
         print(f"  {sink}  +{delay:g}ms")
@@ -123,7 +134,14 @@ def cmd_apply(args: argparse.Namespace) -> int:
 def cmd_load(args: argparse.Namespace) -> int:
     profile = profiles.get_profile(args.name)
     override = args.base_latency if args.base_latency is not None else profile.base_latency_ms
-    state = _run_route(profile.sinks, profile.delays, override, args.dry_run, profile.name)
+    state = _run_route(
+        profile.sinks,
+        profile.delays,
+        override,
+        args.dry_run,
+        profile.name,
+        offsets_source=profile.offsets_source,
+    )
     if state is not None:
         print(f"Applied profile '{profile.name}'.")
     return EXIT_OK
@@ -154,10 +172,13 @@ def cmd_status() -> int:
         print(f"  {sink}  +{delay:g}ms")
     print(f"Base latency: {state.base_latency_ms:g}ms")
     print(f"Modules: {', '.join(str(i) for i in state.module_indices)}")
-    print(
-        "Alignment is measured once and drifts over time. "
-        "Re-run calibration if it slips out of sync."
-    )
+    if state.offsets_source == profiles.OFFSETS_CALIBRATED:
+        # Only measured offsets drift against a device clock. Saying this about
+        # hand-typed numbers is advice about a measurement nobody took.
+        print(
+            "Offsets were measured once and drift over time. "
+            "Re-run calibration if they slip out of sync."
+        )
     return EXIT_OK
 
 

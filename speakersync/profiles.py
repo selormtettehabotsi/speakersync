@@ -26,17 +26,30 @@ def state_path() -> Path:
     return config_dir() / STATE_FILE
 
 
+# How a profile's offsets were arrived at. Only measured offsets drift against
+# a device clock; a hand-tuned number is already known to be a guess, so the
+# drift advice is noise on a profile the user typed themselves.
+OFFSETS_MANUAL = "manual"
+OFFSETS_CALIBRATED = "calibrated"
+
+
 @dataclass
 class Profile:
     name: str
     sinks: list[str]
     delays: list[float]
     base_latency_ms: float | None = None
+    offsets_source: str = OFFSETS_MANUAL
+
+    @property
+    def is_calibrated(self) -> bool:
+        return self.offsets_source == OFFSETS_CALIBRATED
 
     def to_dict(self) -> dict[str, Any]:
         data: dict[str, Any] = {"sinks": self.sinks, "delays": self.delays}
         if self.base_latency_ms is not None:
             data["base_latency_ms"] = self.base_latency_ms
+        data["offsets_source"] = self.offsets_source
         return data
 
     @classmethod
@@ -62,6 +75,8 @@ class Profile:
             sinks=[str(s) for s in sinks],
             delays=[float(d) for d in delays],
             base_latency_ms=float(base) if base is not None else None,
+            # Profiles written before calibration existed hold typed offsets.
+            offsets_source=str(data.get("offsets_source", OFFSETS_MANUAL)),
         )
 
 
@@ -72,6 +87,7 @@ class State:
     sinks: list[str] = field(default_factory=list)
     delays: list[float] = field(default_factory=list)
     base_latency_ms: float = 0.0
+    offsets_source: str = OFFSETS_MANUAL
     previous_default_sink: str = ""
     profile: str = ""
 
@@ -86,6 +102,7 @@ class State:
             sinks=[str(s) for s in data.get("sinks", [])],
             delays=[float(d) for d in data.get("delays", [])],
             base_latency_ms=float(data.get("base_latency_ms", 0.0)),
+            offsets_source=str(data.get("offsets_source", OFFSETS_MANUAL)),
             previous_default_sink=str(data.get("previous_default_sink", "")),
             profile=str(data.get("profile", "")),
         )

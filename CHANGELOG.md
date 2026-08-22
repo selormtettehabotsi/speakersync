@@ -22,9 +22,24 @@ All notable changes to this project are documented here. The format follows
   reported in `status` and `--dry-run`.
 - `devices` shows the adapter for each Bluetooth sink, and `apply` warns about
   contended adapters, high-bitrate codecs, and 2.4GHz WiFi.
+- Sound server classification that reports PipeWire, PulseAudio, or unknown,
+  and reads the PipeWire version from the `Server Name` parenthetical.
+- Profiles record whether their offsets were measured or typed by hand.
+- `docs/USAGE.md` and `docs/TROUBLESHOOTING.md`.
 
 ### Changed
 
 - Corrected the Bluetooth constraint. Multiple simultaneous A2DP streams are
   bandwidth-limited and codec-dependent, not impossible, so the tool detects
   and mitigates contention rather than declaring two speakers unsupported.
+- README prerequisites state that `pulseaudio-utils` is absent by default on
+  Ubuntu 24.04 and does not replace `pipewire-pulse`.
+
+### Fixed
+
+- Server detection tests for PipeWire before PulseAudio. `pipewire-pulse`
+  announces itself as "PulseAudio (on PipeWire 1.0.5)", so the previous order
+  would have classified every PipeWire machine as PulseAudio.
+- The drift warning in `status` is shown only for measured offsets. It was
+  advertising a calibration feature that does not exist yet to users who had
+  typed their offsets by hand.

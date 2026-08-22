@@ -95,8 +95,18 @@ on 2.4GHz, moving it to 5GHz is worth trying before you blame the audio stack.
 Prerequisites on Ubuntu 24.04 and current Kali:
 
 ```bash
-sudo apt install pipx pulseaudio-utils
+sudo apt install pulseaudio-utils pipx
 ```
+
+`pulseaudio-utils` provides `pactl`, which every command in this tool shells out
+to. It is **not** installed by default on Ubuntu 24.04, so this is a hard
+dependency rather than a nicety.
+
+Despite the name, it does not replace `pipewire-pulse`: it installs the client
+tools only, and apt lists `pulseaudio` itself under "Suggested" without pulling
+it in. Read the apt output before confirming. If apt proposes *removing*
+`pipewire-pulse`, stop, because that would swap out your audio server instead of
+adding a CLI to it.
 
 If you want calibration as well, add PortAudio, which `sounddevice` needs at
 import time:
@@ -117,6 +127,14 @@ speakersync doctor
 Core routing needs nothing beyond the Python standard library. The
 `calibration` extra pulls in `numpy`, `scipy`, and `sounddevice`, so install it
 only if you want automatic offset measurement.
+
+## Documentation
+
+- [docs/USAGE.md](docs/USAGE.md) walks from a clean machine through pairing a
+  speaker to audio playing on two outputs at once, including how to tune the
+  delay by ear.
+- [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) collects problems hit in
+  practice and what fixed them, ordered roughly by how often they come up.
 
 Do not run SpeakerSync under `sudo`. The sound server is a per-user session
 service, and `pactl` under a root shell fails with an opaque connection error.

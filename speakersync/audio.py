@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 import shutil
 import subprocess
 from dataclasses import dataclass
@@ -8,6 +9,16 @@ from .errors import PactlCommandError, PactlNotFoundError
 
 VIRTUAL_SINK_NAME = "speakersync"
 VIRTUAL_SINK_DESCRIPTION = "SpeakerSync"
+
+SERVER_PIPEWIRE = "pipewire"
+SERVER_PULSEAUDIO = "pulseaudio"
+SERVER_UNKNOWN = "unknown"
+
+# PipeWire announces itself through its compatibility layer as
+# "PulseAudio (on PipeWire 1.0.5)". The real version appears only in that
+# parenthetical; the "Server Version" field is the PulseAudio protocol version
+# being emulated (15.0.0 on PipeWire 1.0.5) and must never be version-gated on.
+_PIPEWIRE_VERSION = re.compile(r"on\s+PipeWire\s+([0-9][\w.\-]*)", re.IGNORECASE)
 
 
 @dataclass(frozen=True)
@@ -82,14 +93,57 @@ def get_default_sink() -> str:
     return ""
 
 
-def server_info() -> dict[str, str]:
-    info: dict[str, str] = {}
-    for line in _run(["info"]).splitlines():
+@dataclass(frozen=True)
+class ServerInfo:
+    server_name: str = ""
+    kind: str = SERVER_UNKNOWN
+    pipewire_version: str = ""
+    protocol_version: str = ""
+    default_sink: str = ""
+
+    @property
+    def is_pipewire(self) -> bool:
+        return self.kind == SERVER_PIPEWIRE
+
+
+def classify_server(server_name: str) -> str:
+    """Identify the sound server from the `Server Name` field.
+
+    Tested for PipeWire first, and the order is load-bearing: pipewire-pulse
+    reports "PulseAudio (on PipeWire ...)", so searching for PulseAudio first
+    classifies every PipeWire machine as PulseAudio. That misclassification is
+    not cosmetic. pw-mon exists only on PipeWire, and api.bluez5.codec is a
+    PipeWire property name; both fail quietly on genuine PulseAudio.
+    """
+    lowered = server_name.lower()
+    if "pipewire" in lowered:
+        return SERVER_PIPEWIRE
+    if "pulseaudio" in lowered:
+        return SERVER_PULSEAUDIO
+    return SERVER_UNKNOWN
+
+
+def parse_server_info(text: str) -> ServerInfo:
+    fields: dict[str, str] = {}
+    for line in text.splitlines():
         if ":" not in line:
             continue
         key, value = line.split(":", 1)
-        info[key.strip()] = value.strip()
-    return info
+        fields[key.strip()] = value.strip()
+
+    server_name = fields.get("Server Name", "")
+    version = _PIPEWIRE_VERSION.search(server_name)
+    return ServerInfo(
+        server_name=server_name,
+        kind=classify_server(server_name),
+        pipewire_version=version.group(1) if version else "",
+        protocol_version=fields.get("Server Version", ""),
+        default_sink=fields.get("Default Sink", ""),
+    )
+
+
+def server_info() -> ServerInfo:
+    return parse_server_info(_run(["info"]))
 
 
 def format_load_module_command(module: str, **params: str | int) -> str:

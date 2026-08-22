@@ -87,9 +87,9 @@ def test_load_module_captures_index():
 def test_unload_module_passes_index_as_string():
     runner = fake_run("")
     with mock.patch("subprocess.run", runner):
-        audio.unload_module(42)
+        audio.unload_module(536870914)
 
-    assert runner.call_args[0][0] == ["pactl", "unload-module", "42"]
+    assert runner.call_args[0][0] == ["pactl", "unload-module", "536870914"]
 
 
 def test_nonzero_exit_raises_with_remediation():
@@ -113,6 +113,77 @@ def test_get_default_sink_reads_pactl_info():
     info = "Server Name: PulseAudio (on PipeWire 1.0.5)\nDefault Sink: alsa_output.analog-stereo\n"
     with mock.patch("subprocess.run", fake_run(info)):
         assert audio.get_default_sink() == "alsa_output.analog-stereo"
+
+
+# Verbatim from `pactl info` on Ubuntu 24.04 running PipeWire 1.0.5.
+PIPEWIRE_INFO = """Server String: /run/user/1000/pulse/native
+Library Protocol Version: 35
+Server Protocol Version: 35
+Server Name: PulseAudio (on PipeWire 1.0.5)
+Server Version: 15.0.0
+Default Sink: alsa_output.pci-0000_00_1f.3.analog-stereo
+"""
+
+PULSEAUDIO_INFO = """Server Name: pulseaudio
+Server Version: 16.1
+Default Sink: alsa_output.pci-0000_00_1f.3.analog-stereo
+"""
+
+
+def test_pipewire_is_detected_despite_announcing_itself_as_pulseaudio():
+    """pipewire-pulse reports "PulseAudio (on PipeWire ...)".
+
+    A substring search for PulseAudio matches first and misclassifies every
+    PipeWire machine, so the PipeWire test has to come first.
+    """
+    info = audio.parse_server_info(PIPEWIRE_INFO)
+
+    assert info.kind == audio.SERVER_PIPEWIRE
+    assert info.is_pipewire
+
+
+def test_genuine_pulseaudio_is_still_detected():
+    info = audio.parse_server_info(PULSEAUDIO_INFO)
+
+    assert info.kind == audio.SERVER_PULSEAUDIO
+    assert not info.is_pipewire
+
+
+def test_pipewire_version_comes_from_the_parenthetical():
+    info = audio.parse_server_info(PIPEWIRE_INFO)
+
+    assert info.pipewire_version == "1.0.5"
+
+
+def test_server_version_field_is_the_emulated_protocol_not_pipewires():
+    """15.0.0 is the PulseAudio protocol version, not PipeWire 1.0.5."""
+    info = audio.parse_server_info(PIPEWIRE_INFO)
+
+    assert info.protocol_version == "15.0.0"
+    assert info.protocol_version != info.pipewire_version
+
+
+def test_pulseaudio_reports_no_pipewire_version():
+    assert audio.parse_server_info(PULSEAUDIO_INFO).pipewire_version == ""
+
+
+def test_unrecognised_server_is_not_guessed_at():
+    info = audio.parse_server_info("Server Name: something else\n")
+
+    assert info.kind == audio.SERVER_UNKNOWN
+
+
+def test_server_info_survives_missing_fields():
+    info = audio.parse_server_info("")
+
+    assert info.kind == audio.SERVER_UNKNOWN
+    assert info.default_sink == ""
+
+
+def test_server_info_reads_default_sink():
+    info = audio.parse_server_info(PIPEWIRE_INFO)
+
+    assert info.default_sink == "alsa_output.pci-0000_00_1f.3.analog-stereo"
 
 
 def test_format_load_module_command():

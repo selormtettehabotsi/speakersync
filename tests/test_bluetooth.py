@@ -2,15 +2,37 @@ from __future__ import annotations
 
 from speakersync import bluetooth
 
-BUSCTL_TREE = """/org/bluez
+# Shape taken from `busctl tree org.bluez --list` on a Latitude 5490 running
+# Ubuntu 24.04. Three root paths sit above the adapter, most dev_ entries are
+# transient BLE scan results rather than paired devices, and the connected
+# speaker carries A2DP endpoint and transport children.
+BUSCTL_TREE = """/
+/org
+/org/bluez
 /org/bluez/hci0
+/org/bluez/hci0/dev_27_E4_70_FE_5B_11
+/org/bluez/hci0/dev_33_11_4C_AA_F1_F4
+/org/bluez/hci0/dev_4A_10_03_9A_56_F7
 /org/bluez/hci0/dev_AC_12_2F_00_11_22
 /org/bluez/hci0/dev_00_1B_66_AA_BB_CC
+/org/bluez/hci0/dev_55_A1_73_84_EE_6F
+/org/bluez/hci0/dev_55_A1_73_84_EE_6F/sep1
+/org/bluez/hci0/dev_55_A1_73_84_EE_6F/sep1/fd0
+/org/bluez/hci0/dev_55_A1_73_84_EE_6F/sep2
 /org/bluez/hci1
 /org/bluez/hci1/dev_11_22_33_44_55_66
 """
 
-PACTL_SINKS = """Sink #52
+PACTL_SINKS = """Sink #536870913
+\tState: RUNNING
+\tName: bluez_output.55_A1_73_84_EE_6F.1
+\tDescription: BTK10
+\tProperties:
+\t\tdevice.api = "bluez5"
+\t\tapi.bluez5.codec = "sbc"
+\t\tapi.bluez5.transport = "a2dp-sink"
+
+Sink #52
 \tState: RUNNING
 \tName: bluez_output.AC_12_2F_00_11_22.1
 \tDescription: Speaker One
@@ -38,9 +60,16 @@ BT_B = "bluez_output.00_1B_66_AA_BB_CC.1"
 BT_C = "bluez_output.11_22_33_44_55_66.1"
 WIRED = "alsa_output.pci-0000_00_1f.3.analog-stereo"
 
+# The real speaker from the hardware run, an SBC BTK10 on hci0.
+BT_REAL = "bluez_output.55_A1_73_84_EE_6F.1"
+
 MAPPING = {
+    "27_E4_70_FE_5B_11": "hci0",
+    "33_11_4C_AA_F1_F4": "hci0",
+    "4A_10_03_9A_56_F7": "hci0",
     "AC_12_2F_00_11_22": "hci0",
     "00_1B_66_AA_BB_CC": "hci0",
+    "55_A1_73_84_EE_6F": "hci0",
     "11_22_33_44_55_66": "hci1",
 }
 
@@ -50,7 +79,44 @@ def test_parse_dbus_paths_maps_devices_to_adapters():
 
 
 def test_parse_dbus_paths_ignores_adapter_and_root_paths():
-    assert bluetooth.parse_dbus_paths("/org/bluez\n/org/bluez/hci0\n") == {}
+    assert bluetooth.parse_dbus_paths("/\n/org\n/org/bluez\n/org/bluez/hci0\n") == {}
+
+
+def test_a2dp_endpoint_children_are_not_mistaken_for_devices():
+    """A connected device carries /sep1, /sep1/fd0 and /sep2 endpoint objects.
+
+    The device pattern anchors after the MAC, so these must not appear as
+    devices in their own right or produce a mangled MAC key.
+    """
+    children = [
+        "/org/bluez/hci0/dev_55_A1_73_84_EE_6F/sep1",
+        "/org/bluez/hci0/dev_55_A1_73_84_EE_6F/sep1/fd0",
+        "/org/bluez/hci0/dev_55_A1_73_84_EE_6F/sep2",
+    ]
+
+    assert bluetooth.parse_dbus_paths("\n".join(children)) == {}
+    assert list(bluetooth.parse_dbus_paths(BUSCTL_TREE)).count("55_A1_73_84_EE_6F") == 1
+
+
+def test_transient_scan_results_appear_as_devices():
+    """Most dev_ entries are BLE devices seen during a scan, not paired ones.
+
+    Eighteen entries existed on hardware for one paired speaker, so nothing may
+    infer "paired" or "connected" from presence in this tree. The mapping is a
+    lookup table keyed by MAC, and only MACs taken from real sinks are ever
+    looked up in it.
+    """
+    mapping = bluetooth.parse_dbus_paths(BUSCTL_TREE)
+
+    assert len(mapping) > 3
+    assert "4A_10_03_9A_56_F7" in mapping
+
+
+def test_real_speaker_resolves_to_its_adapter():
+    """The exact resolution confirmed on hardware."""
+    mapping = bluetooth.parse_dbus_paths(BUSCTL_TREE)
+
+    assert bluetooth.adapter_for_sink(BT_REAL, mapping) == "hci0"
 
 
 def test_mac_from_sink_name():
@@ -145,7 +211,7 @@ def test_parse_hciconfig_adapters():
 def test_parse_sink_codecs_reads_bluez_properties():
     codecs = bluetooth.parse_sink_codecs(PACTL_SINKS)
 
-    assert codecs == {BT_A: "ldac", BT_C: "sbc"}
+    assert codecs == {BT_REAL: "sbc", BT_A: "ldac", BT_C: "sbc"}
     assert WIRED not in codecs
 
 

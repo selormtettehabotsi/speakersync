@@ -90,6 +90,7 @@ def apply(
     delays: list[float],
     base_ms: float = BASE_LATENCY_MS,
     profile_name: str = "",
+    offsets_source: str = profiles.OFFSETS_MANUAL,
 ) -> profiles.State:
     _validate(sinks, delays)
 
@@ -136,6 +137,7 @@ def apply(
         sinks=list(sinks),
         delays=list(delays),
         base_latency_ms=base_ms,
+        offsets_source=offsets_source,
         previous_default_sink=previous_default,
         profile=profile_name,
     )

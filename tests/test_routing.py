@@ -21,7 +21,9 @@ def fake_pactl():
         "bluez_output.speaker",
         "alsa_output.hdmi-stereo",
     ]
-    indices = iter(range(100, 200))
+    # PipeWire allocates module indices from 0x20000001, not the small integers
+    # PulseAudio uses. Kept realistic so nothing assumes a small-integer range.
+    indices = iter(range(536870913, 536871013))
 
     with (
         mock.patch(
@@ -144,10 +146,10 @@ def test_plan_rejects_empty_sinks():
 def test_apply_records_module_indices_and_state(fake_pactl):
     state = routing.apply(["bluez_output.speaker", "alsa_output.analog-stereo"], [0, 180])
 
-    assert state.module_indices == [100, 101, 102]
+    assert state.module_indices == [536870913, 536870914, 536870915]
     assert state.sinks == ["bluez_output.speaker", "alsa_output.analog-stereo"]
     assert state.previous_default_sink == "alsa_output.analog-stereo"
-    assert profiles.load_state().module_indices == [100, 101, 102]
+    assert profiles.load_state().module_indices == [536870913, 536870914, 536870915]
     fake_pactl.set_default.assert_called_once_with("speakersync")
 
 
@@ -164,7 +166,11 @@ def test_teardown_unloads_in_reverse_order(fake_pactl):
 
     routing.teardown()
 
-    assert [c.args[0] for c in fake_pactl.unload.call_args_list] == [102, 101, 100]
+    assert [c.args[0] for c in fake_pactl.unload.call_args_list] == [
+        536870915,
+        536870914,
+        536870913,
+    ]
     assert profiles.load_state().module_indices == []
 
 
@@ -179,11 +185,13 @@ def test_teardown_restores_previous_default_sink(fake_pactl):
 
 def test_teardown_recovers_from_stale_module_indices(fake_pactl):
     routing.apply(["bluez_output.speaker"], [0])
-    fake_pactl.unload.side_effect = PactlCommandError(["unload-module", "101"], "No such entity")
+    fake_pactl.unload.side_effect = PactlCommandError(
+        ["unload-module", "536870914"], "No such entity"
+    )
 
     stale = routing.teardown()
 
-    assert stale == [101, 100]
+    assert stale == [536870914, 536870913]
     assert profiles.load_state().module_indices == []
 
 
@@ -192,17 +200,17 @@ def test_apply_tears_down_an_existing_route_first(fake_pactl):
 
     routing.apply(["alsa_output.hdmi-stereo"], [0])
 
-    assert [c.args[0] for c in fake_pactl.unload.call_args_list] == [101, 100]
+    assert [c.args[0] for c in fake_pactl.unload.call_args_list] == [536870914, 536870913]
     assert profiles.load_state().sinks == ["alsa_output.hdmi-stereo"]
 
 
 def test_apply_unloads_partial_route_when_a_module_fails(fake_pactl):
     with mock.patch(
         "speakersync.audio.load_module",
-        side_effect=[100, PactlCommandError(["load-module"], "boom")],
+        side_effect=[536870913, PactlCommandError(["load-module"], "boom")],
     ):
         with pytest.raises(PactlCommandError):
             routing.apply(["bluez_output.speaker", "alsa_output.analog-stereo"], [0, 180])
 
-    assert [c.args[0] for c in fake_pactl.unload.call_args_list] == [100]
+    assert [c.args[0] for c in fake_pactl.unload.call_args_list] == [536870913]
     assert profiles.load_state().module_indices == []

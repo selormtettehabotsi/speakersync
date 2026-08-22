@@ -115,3 +115,33 @@ def test_clear_state_is_safe_when_no_state_exists():
     profiles.clear_state()
 
     assert profiles.load_state().module_indices == []
+
+
+def test_profiles_default_to_manual_offsets():
+    """Hand-typed offsets are the only kind that exist until calibration lands."""
+    profile = profiles.Profile(name="desk", sinks=["a"], delays=[0.0])
+
+    assert profile.offsets_source == profiles.OFFSETS_MANUAL
+    assert not profile.is_calibrated
+
+
+def test_offsets_source_round_trips():
+    profiles.save_profile(
+        profiles.Profile(
+            name="desk",
+            sinks=["a", "b"],
+            delays=[0.0, 180.0],
+            offsets_source=profiles.OFFSETS_CALIBRATED,
+        )
+    )
+
+    loaded = profiles.get_profile("desk")
+
+    assert loaded.is_calibrated
+
+
+def test_profiles_written_before_calibration_existed_read_as_manual():
+    """Older profiles.json files have no offsets_source key at all."""
+    profile = profiles.Profile.from_dict("desk", {"sinks": ["a"], "delays": [0.0]})
+
+    assert profile.offsets_source == profiles.OFFSETS_MANUAL
