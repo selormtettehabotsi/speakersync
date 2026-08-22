@@ -69,6 +69,49 @@ def test_adapter_for_sink():
     assert bluetooth.adapter_for_sink(WIRED, MAPPING) == ""
 
 
+def test_parse_dbus_adapters_reads_adapter_paths():
+    assert bluetooth.parse_dbus_adapters(BUSCTL_TREE) == ["hci0", "hci1"]
+
+
+def test_adapter_with_no_paired_devices_is_still_counted():
+    """A freshly plugged USB adapter has no dev_ children to infer it from."""
+    tree = "/org/bluez\n/org/bluez/hci0\n/org/bluez/hci0/dev_AC_12_2F_00_11_22\n/org/bluez/hci1\n"
+
+    assert bluetooth.parse_dbus_adapters(tree) == ["hci0", "hci1"]
+    assert set(bluetooth.parse_dbus_paths(tree).values()) == {"hci0"}
+
+
+def test_parse_dbus_adapters_ignores_device_paths():
+    assert bluetooth.parse_dbus_adapters("/org/bluez/hci0/dev_AC_12_2F_00_11_22\n") == []
+
+
+def test_parse_bluetoothctl_controllers_extracts_macs():
+    text = "Controller AA:BB:CC:DD:EE:FF laptop [default]\nController 11:22:33:44:55:66 dongle\n"
+
+    assert bluetooth.parse_bluetoothctl_controllers(text) == [
+        "AA:BB:CC:DD:EE:FF",
+        "11:22:33:44:55:66",
+    ]
+
+
+def test_parse_bluetoothctl_controllers_ignores_device_lines():
+    assert bluetooth.parse_bluetoothctl_controllers("Device AA:BB:CC:DD:EE:FF Speaker\n") == []
+
+
+def test_sink_mac_is_matched_against_device_paths_not_controller_addresses():
+    """The sink-name MAC is the speaker's; the controller's is a different number.
+
+    Matching one against the other could never produce a hit, so the lookup
+    table must be keyed on the dev_ segment of the BlueZ object path.
+    """
+    controller_mac = "5C_F3_70_11_22_33"
+    mapping = bluetooth.parse_dbus_paths(BUSCTL_TREE)
+
+    assert controller_mac not in mapping
+    assert bluetooth.mac_from_sink_name(BT_A) in mapping
+    assert bluetooth.adapter_for_sink(BT_A, mapping) == "hci0"
+
+
 def test_parse_hciconfig_adapters():
     text = "hci1:\tType: Primary  Bus: USB\n\tBD Address: 11:22\nhci0:\tType: Primary  Bus: PCI\n"
 

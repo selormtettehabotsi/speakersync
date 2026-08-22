@@ -28,7 +28,9 @@ HIGH_BITRATE_KBPS = 400
 SBC_CONFIG_PATH = "~/.config/pipewire/pipewire.conf.d/99-bluetooth-codec.conf"
 SBC_CONFIG_SNIPPET = "context.properties = {\n    bluez5.codecs = [ sbc ]\n}"
 
+_DBUS_ADAPTER_PATH = re.compile(r"^/org/bluez/(hci\d+)$")
 _DBUS_DEVICE_PATH = re.compile(r"^/org/bluez/(hci\d+)/dev_([0-9A-Fa-f_]+)$")
+_BLUETOOTHCTL_CONTROLLER = re.compile(r"^Controller\s+((?:[0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2})")
 _HCICONFIG_ADAPTER = re.compile(r"^(hci\d+):")
 _SINK_MAC = re.compile(r"^bluez_output\.([0-9A-Fa-f]{2}(?:_[0-9A-Fa-f]{2}){5})")
 
@@ -65,6 +67,32 @@ def parse_dbus_paths(text: str) -> dict[str, str]:
     return mapping
 
 
+def parse_dbus_adapters(text: str) -> list[str]:
+    """Adapter names from `busctl tree org.bluez --list`.
+
+    Read from the adapter paths themselves rather than from the device paths
+    beneath them, so an adapter with nothing paired to it still counts.
+    """
+    return [
+        match.group(1)
+        for line in text.splitlines()
+        if (match := _DBUS_ADAPTER_PATH.match(line.strip()))
+    ]
+
+
+def parse_bluetoothctl_controllers(text: str) -> list[str]:
+    """Controller addresses from `bluetoothctl list`.
+
+    These are MACs, not hci names: bluetoothctl does not report the hci index,
+    so this is a last resort that answers "how many" but not "which".
+    """
+    return [
+        match.group(1)
+        for line in text.splitlines()
+        if (match := _BLUETOOTHCTL_CONTROLLER.match(line.strip()))
+    ]
+
+
 def parse_hciconfig_adapters(text: str) -> list[str]:
     return [
         match.group(1)
@@ -73,24 +101,28 @@ def parse_hciconfig_adapters(text: str) -> list[str]:
     ]
 
 
+def _dbus_tree() -> str:
+    return _probe(["busctl", "tree", "org.bluez", "--list"])
+
+
 def device_adapters() -> dict[str, str]:
     """Map each known Bluetooth device MAC to the adapter it is paired on."""
-    return parse_dbus_paths(_probe(["busctl", "tree", "org.bluez", "--list"]))
+    return parse_dbus_paths(_dbus_tree())
 
 
 def list_adapters() -> list[str]:
-    """Names of the Bluetooth adapters present, for example ['hci0', 'hci1']."""
-    from_dbus = sorted(set(device_adapters().values()))
-    from_hciconfig = parse_hciconfig_adapters(_probe(["hciconfig"]))
-    adapters = sorted(set(from_dbus) | set(from_hciconfig))
+    """Identifiers for the Bluetooth adapters present, for example ['hci0'].
+
+    Used for counting and reporting only; adapter_for_sink does its own lookup.
+    busctl ships with systemd so the first tier is almost always the one that
+    answers. The last tier reports controller MACs rather than hci names, since
+    inventing an hci index that BlueZ never assigned would be a lie.
+    """
+    adapters = set(parse_dbus_adapters(_dbus_tree()))
+    adapters |= set(parse_hciconfig_adapters(_probe(["hciconfig"])))
     if adapters:
-        return adapters
-    # bluetoothctl reports controllers by MAC rather than hci name, so it can
-    # only tell us how many there are.
-    count = sum(
-        1 for line in _probe(["bluetoothctl", "list"]).splitlines() if line.startswith("Controller")
-    )
-    return [f"hci{i}" for i in range(count)]
+        return sorted(adapters)
+    return parse_bluetoothctl_controllers(_probe(["bluetoothctl", "list"]))
 
 
 def parse_sink_codecs(text: str) -> dict[str, str]:
