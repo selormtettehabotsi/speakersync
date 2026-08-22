@@ -69,6 +69,30 @@ def test_adapter_for_sink():
     assert bluetooth.adapter_for_sink(WIRED, MAPPING) == ""
 
 
+def test_both_mac_sources_normalise_case_before_they_meet():
+    """BlueZ and PipeWire are separate sources; neither guarantees case."""
+    tree = "/org/bluez/hci0\n/org/bluez/hci0/dev_ac_12_2f_00_11_22\n"
+    sink = "bluez_output.ac_12_2f_00_11_22.1"
+
+    mapping = bluetooth.parse_dbus_paths(tree)
+
+    assert mapping == {"AC_12_2F_00_11_22": "hci0"}
+    assert bluetooth.mac_from_sink_name(sink) == "AC_12_2F_00_11_22"
+    assert bluetooth.adapter_for_sink(sink, mapping) == "hci0"
+
+
+def test_tree_drawing_characters_would_break_the_parser():
+    """Pins why the subprocess call must pass --list.
+
+    Without it busctl draws a tree, and the anchored patterns match nothing,
+    which degrades every device to unknown rather than failing loudly.
+    """
+    drawn = "└─/org/bluez/hci0\n  └─/org/bluez/hci0/dev_AC_12_2F_00_11_22\n"
+
+    assert bluetooth.parse_dbus_paths(drawn) == {}
+    assert bluetooth.parse_dbus_adapters(drawn) == []
+
+
 def test_parse_dbus_adapters_reads_adapter_paths():
     assert bluetooth.parse_dbus_adapters(BUSCTL_TREE) == ["hci0", "hci1"]
 
