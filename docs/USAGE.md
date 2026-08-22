@@ -37,6 +37,18 @@ speakersync --help
 ## 3. Check your audio server
 
 ```bash
+speakersync doctor
+```
+
+This reports privileges, `pactl`, the sound server, Bluetooth adapters and the
+codec each connected sink negotiated, WiFi band, and whether the calibration
+extras are importable. Each failure prints the command that fixes it. It exits
+non-zero only if something will actually stop routing from working; warnings
+are worth reading but do not block you.
+
+To see the raw server details yourself:
+
+```bash
 pactl info | grep -E "Server Name|Default Sink"
 ```
 
@@ -203,6 +215,7 @@ Clean up with `pactl unload-module <index>` for each fake sink.
 
 | Command | What it does |
 |---|---|
+| `speakersync doctor` | Check the environment and report problems |
 | `speakersync devices` | List outputs with type and adapter |
 | `speakersync apply --sinks A B` | Route to the named sinks |
 | `... --delays 0 180` | Per-sink offset in ms, order matches `--sinks` |

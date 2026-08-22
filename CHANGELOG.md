@@ -35,6 +35,11 @@ All notable changes to this project are documented here. The format follows
 - README prerequisites state that `pulseaudio-utils` is absent by default on
   Ubuntu 24.04 and does not replace `pipewire-pulse`.
 
+- `doctor` (M2): checks privileges, `pactl`, the sound server, Bluetooth
+  adapters, per-sink codec, adapter contention, WiFi band, and the calibration
+  extras. Each failure prints the command that fixes it, and the exit code is
+  non-zero only when something will actually stop routing from working.
+
 ### Fixed
 
 - Server detection tests for PipeWire before PulseAudio. `pipewire-pulse`
@@ -43,3 +48,9 @@ All notable changes to this project are documented here. The format follows
 - The drift warning in `status` is shown only for measured offsets. It was
   advertising a calibration feature that does not exist yet to users who had
   typed their offsets by hand.
+- Codec fixtures cover `sbc_xq`, the high-bitrate SBC variant PipeWire
+  negotiates with capable devices. The threshold logic already classified it
+  correctly, but nothing pinned that, and code matching the literal string
+  `sbc` would wave a contended pair through.
+- `mypy` is pinned to `platform = "linux"` so Unix-gated symbols resolve the
+  same way regardless of which machine runs it.

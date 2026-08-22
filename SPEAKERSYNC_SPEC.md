@@ -44,6 +44,7 @@ Approximate per-stream bitrates:
 | Codec    | Bitrate    | Two streams on one radio |
 |----------|------------|--------------------------|
 | SBC      | ~328 kbps  | Usually fine             |
+| SBC XQ   | ~452 kbps  | Marginal                 |
 | AAC      | ~250 kbps  | Usually fine             |
 | aptX     | ~352 kbps  | Marginal                 |
 | aptX HD  | ~576 kbps  | Unreliable               |
@@ -51,6 +52,17 @@ Approximate per-stream bitrates:
 
 A2DP is jitter-sensitive, so failure presents as dropouts and stuttering rather
 than a connection error.
+
+SBC XQ is a high-bitrate SBC variant PipeWire negotiates when both endpoints
+support it, and it is what modern devices actually get rather than plain SBC.
+Nothing may pattern match the literal string `sbc`, because `sbc_xq` starts with
+it while carrying roughly 450 to 550 kbps.
+
+**Codec state is dynamic and must never be cached.** Negotiation changes when
+another device connects: on the reference hardware a speaker reporting `sbc`
+alone renegotiated to `sbc_xq` once a second device joined the adapter. Read
+codecs live at the moment of each check, never once at `apply` time and reused
+for the life of a route.
 
 Practical guidance the tool should encode:
 
@@ -339,6 +351,32 @@ profile when a target sink reappears.
 
 *Acceptance:* power-cycling a Bluetooth speaker restores multi-output routing
 with no manual command.
+
+*D1, to design here: `load` fails outright when a target device is offline.*
+
+Observed on hardware. With the speaker powered off, `load desk` returns:
+
+```
+error: Sink(s) not found: bluez_output.55_A1_73_84_EE_6F.1
+fix: List connected outputs with 'speakersync devices'.
+```
+
+Refusing to build a partial route is correct. Two things about the shape of it
+are not, for a tool whose M4 is auto-reapply on reconnect:
+
+1. The remediation is unhelpful. `devices` will not list the sink, because the
+   device is genuinely absent. A known-but-offline device is being reported the
+   same way as a typo.
+2. There is no partial-apply path. With one of three targets offline, routing to
+   the two present and warning about the third is more useful than refusing.
+
+Distinguish a sink named in a saved profile but not currently present from a
+sink name that was never valid. For the former, say the device is known but not
+connected and suggest reconnecting it. Consider a `--allow-missing` flag that
+routes to whatever is available and warns about the rest.
+
+This is a design note, not an M4 deliverable in itself. It is recorded here
+because reconnection handling is where it belongs.
 
 ---
 

@@ -36,10 +36,16 @@ connection error.
 | Codec   | Bitrate    | Two streams on one radio |
 |---------|------------|--------------------------|
 | SBC     | ~328 kbps  | Usually fine             |
+| SBC XQ  | ~452 kbps  | Marginal                 |
 | AAC     | ~250 kbps  | Usually fine             |
 | aptX    | ~352 kbps  | Marginal                 |
 | aptX HD | ~576 kbps  | Unreliable               |
 | LDAC    | up to 990  | Exceeds ceiling          |
+
+SBC XQ is the one to watch. PipeWire negotiates it automatically when both ends
+support it, so it is what you are likely running rather than plain SBC, and it
+can renegotiate mid-session: a speaker on `sbc` alone may switch to `sbc_xq` the
+moment a second device connects.
 
 Rules of thumb: two SBC or AAC streams on one adapter are generally workable,
 two high-bitrate streams will drop out, and three or more on one adapter is
@@ -232,7 +238,7 @@ present, so it runs in a container.
 ## Status
 
 - [x] M1: routing, profiles, and the core CLI
-- [ ] M2: `doctor` environment checks
+- [x] M2: `doctor` environment checks
 - [ ] M3: automatic latency calibration
 - [ ] M4: systemd user unit and reconnect handling
 

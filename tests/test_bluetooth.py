@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from unittest import mock
+
 from speakersync import bluetooth
 
 # Shape taken from `busctl tree org.bluez --list` on a Latitude 5490 running
@@ -10,6 +12,7 @@ BUSCTL_TREE = """/
 /org
 /org/bluez
 /org/bluez/hci0
+/org/bluez/hci0/dev_28_52_E0_30_FA_02
 /org/bluez/hci0/dev_27_E4_70_FE_5B_11
 /org/bluez/hci0/dev_33_11_4C_AA_F1_F4
 /org/bluez/hci0/dev_4A_10_03_9A_56_F7
@@ -23,13 +26,25 @@ BUSCTL_TREE = """/
 /org/bluez/hci1/dev_11_22_33_44_55_66
 """
 
+# Two Bluetooth devices connected at once. PipeWire renegotiated the BTK10 from
+# plain sbc to sbc_xq when the second device joined, so this is the shape a
+# contended adapter actually reports.
 PACTL_SINKS = """Sink #536870913
 \tState: RUNNING
 \tName: bluez_output.55_A1_73_84_EE_6F.1
 \tDescription: BTK10
 \tProperties:
 \t\tdevice.api = "bluez5"
-\t\tapi.bluez5.codec = "sbc"
+\t\tapi.bluez5.codec = "sbc_xq"
+\t\tapi.bluez5.transport = "a2dp-sink"
+
+Sink #536870914
+\tState: RUNNING
+\tName: bluez_output.28_52_E0_30_FA_02.1
+\tDescription: oraimo SpaceBuds Lite
+\tProperties:
+\t\tdevice.api = "bluez5"
+\t\tapi.bluez5.codec = "sbc_xq"
 \t\tapi.bluez5.transport = "a2dp-sink"
 
 Sink #52
@@ -60,10 +75,12 @@ BT_B = "bluez_output.00_1B_66_AA_BB_CC.1"
 BT_C = "bluez_output.11_22_33_44_55_66.1"
 WIRED = "alsa_output.pci-0000_00_1f.3.analog-stereo"
 
-# The real speaker from the hardware run, an SBC BTK10 on hci0.
+# The two real devices from the hardware runs, both on hci0.
 BT_REAL = "bluez_output.55_A1_73_84_EE_6F.1"
+BUDS = "bluez_output.28_52_E0_30_FA_02.1"
 
 MAPPING = {
+    "28_52_E0_30_FA_02": "hci0",
     "27_E4_70_FE_5B_11": "hci0",
     "33_11_4C_AA_F1_F4": "hci0",
     "4A_10_03_9A_56_F7": "hci0",
@@ -211,8 +228,53 @@ def test_parse_hciconfig_adapters():
 def test_parse_sink_codecs_reads_bluez_properties():
     codecs = bluetooth.parse_sink_codecs(PACTL_SINKS)
 
-    assert codecs == {BT_REAL: "sbc", BT_A: "ldac", BT_C: "sbc"}
+    assert codecs == {BT_REAL: "sbc_xq", BUDS: "sbc_xq", BT_A: "ldac", BT_C: "sbc"}
     assert WIRED not in codecs
+
+
+def test_sbc_xq_is_classified_as_high_bitrate():
+    """SBC XQ is what PipeWire negotiates with capable devices, not plain SBC.
+
+    It runs roughly 450 to 550 kbps against plain SBC's ~328, so anything that
+    pattern matches the literal string "sbc" would wave a contended pair
+    through.
+    """
+    bitrate = bluetooth.codec_bitrate("sbc_xq")
+
+    assert bitrate is not None
+    assert bitrate > bluetooth.HIGH_BITRATE_KBPS
+    assert bitrate > (bluetooth.codec_bitrate("sbc") or 0)
+
+
+def test_two_sbc_xq_streams_trigger_the_sbc_recommendation():
+    """The configuration observed on hardware: two SpaceBuds-era devices."""
+    codecs = bluetooth.parse_sink_codecs(PACTL_SINKS)
+    mapping = bluetooth.parse_dbus_paths(BUSCTL_TREE)
+
+    messages = bluetooth.advisories(
+        [BT_REAL, BUDS], mapping, codecs, wifi_24ghz=False, adapter_count=1
+    )
+
+    joined = "\n".join(messages)
+    assert "sbc_xq" in joined
+    assert "adapter hci0" in joined
+    assert bluetooth.SBC_CONFIG_PATH in joined
+
+
+def test_codecs_are_read_live_and_never_cached():
+    """Negotiation changes when a second device connects.
+
+    The BTK10 reported sbc alone and sbc_xq once the SpaceBuds joined, so a
+    codec read at apply time is stale by the time the route matters.
+    """
+    first = 'Sink #1\n\tName: bluez_output.55_A1_73_84_EE_6F.1\n\t\tapi.bluez5.codec = "sbc"\n'
+    second = 'Sink #1\n\tName: bluez_output.55_A1_73_84_EE_6F.1\n\t\tapi.bluez5.codec = "sbc_xq"\n'
+
+    with mock.patch.object(bluetooth, "_probe", side_effect=[first, second]) as probe:
+        assert bluetooth.sink_codecs() == {BT_REAL: "sbc"}
+        assert bluetooth.sink_codecs() == {BT_REAL: "sbc_xq"}
+
+    assert probe.call_count == 2
 
 
 def test_parse_sink_codecs_handles_empty_output():
