@@ -291,6 +291,23 @@ If it starts before the audio stack is ready, it will log a failure and retry,
 because the unit sets `Restart=on-failure`. Repeated restarts that never settle
 usually mean the profile names a device that is not connected.
 
+### Audio comes back a few seconds after `speakersync stop`
+
+This should not happen. `stop` records that you meant it, and any running
+watcher holds off until you route again. If audio does return, something other
+than `watch` is reapplying it, or the pause marker cannot be written:
+
+```bash
+ls ~/.config/speakersync/
+systemctl --user status speakersync.service
+```
+
+To resume after a stop, route again:
+
+```bash
+speakersync load desk
+```
+
 ### `watch` is running but nothing happens when the speaker returns
 
 `watch` only reapplies when **every** device in the profile is present. Check

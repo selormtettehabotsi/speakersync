@@ -10,6 +10,7 @@ from .errors import ProfileError
 
 PROFILES_FILE = "profiles.json"
 STATE_FILE = "state.json"
+PAUSE_FILE = "paused"
 
 
 def config_dir() -> Path:
@@ -24,6 +25,30 @@ def profiles_path() -> Path:
 
 def state_path() -> Path:
     return config_dir() / STATE_FILE
+
+
+def pause_path() -> Path:
+    return config_dir() / PAUSE_FILE
+
+
+def set_paused(paused: bool) -> None:
+    """Record that the user stopped routing on purpose.
+
+    A watcher would otherwise reapply the profile within one interval and
+    defeat `speakersync stop` entirely, leaving no way to silence the route
+    short of killing the watcher. The marker outlives state.json, which stop
+    clears, so it has to be its own file.
+    """
+    path = pause_path()
+    if paused:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("Routing stopped by the user. Delete this to resume watching.\n")
+    else:
+        path.unlink(missing_ok=True)
+
+
+def is_paused() -> bool:
+    return pause_path().exists()
 
 
 # How a profile's offsets were arrived at. Only measured offsets drift against

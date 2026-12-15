@@ -254,3 +254,21 @@ def test_root_makes_doctor_exit_non_zero(capsys):
 
 def test_pactl_not_found_error_carries_the_install_hint():
     assert "pulseaudio-utils" in (PactlNotFoundError().remediation or "")
+
+
+def test_missing_paplay_warns_because_only_calibration_needs_it():
+    """Routing works without it, so this must not fail the command."""
+    def which(name):
+        return None if name == "paplay" else f"/usr/bin/{name}"
+
+    with mock.patch.object(doctor.shutil, "which", side_effect=which):
+        check = doctor.check_paplay()
+
+    assert check.status == doctor.WARN
+    assert "pulseaudio-utils" in check.remediation
+    assert "calibration" in check.detail
+
+
+def test_present_paplay_passes():
+    with mock.patch.object(doctor.shutil, "which", return_value="/usr/bin/paplay"):
+        assert doctor.check_paplay().status == doctor.PASS

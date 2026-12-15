@@ -276,3 +276,115 @@ def test_watch_waits_the_configured_interval(desk):
         )
 
     assert waits == [7.5, 7.5]
+
+
+# --- stop must beat the watcher ------------------------------------------
+
+
+def test_a_user_stop_holds_the_watcher_off(desk):
+    """Without this, 'speakersync stop' is undone within one interval."""
+    profiles.set_paused(True)
+
+    assert not persistence.needs_reapply(
+        desk, {BT, WIRED}, profiles.State(), live=False, paused=True
+    )
+
+
+def _watch_with_stop_after_first_tick(desk, max_checks, messages=None):
+    """Simulate `speakersync stop` landing while the watcher is already running."""
+    ticks = {"n": 0}
+
+    def waiter(_seconds):
+        ticks["n"] += 1
+        if ticks["n"] == 1:
+            profiles.set_paused(True)
+
+    with (
+        mock.patch.object(
+            audio,
+            "list_sinks",
+            return_value=[audio.Sink(index="0", name=BT), audio.Sink(index="1", name=WIRED)],
+        ),
+        mock.patch.object(routing, "route_is_live", return_value=False),
+        mock.patch.object(routing, "apply") as apply_mock,
+    ):
+        result = persistence.watch_profile(
+            "desk",
+            max_checks=max_checks,
+            waiter=waiter,
+            on_event=messages.append if messages is not None else (lambda _: None),
+        )
+    return result, apply_mock
+
+
+def test_watch_does_not_fight_a_stop(desk):
+    """The whole bug in one test.
+
+    The watcher routes on its first tick, the user then runs stop, and the
+    watcher must leave it stopped instead of reapplying a tick later.
+    """
+    result, apply_mock = _watch_with_stop_after_first_tick(desk, max_checks=4)
+
+    assert result.reapplied == 1
+    assert apply_mock.call_count == 1
+
+
+def test_watch_announces_the_hold_once_not_every_tick(desk):
+    messages: list[str] = []
+
+    _watch_with_stop_after_first_tick(desk, max_checks=5, messages=messages)
+
+    assert sum("holding off" in m for m in messages) == 1
+
+
+def test_starting_a_watch_lifts_an_earlier_stop(desk):
+    """Asking for a watch is itself intent to route."""
+    profiles.set_paused(True)
+
+    _watch(desk, [[BT, WIRED]])
+
+    assert not profiles.is_paused()
+
+
+def test_routing_again_lifts_the_pause(desk):
+    profiles.set_paused(True)
+
+    with (
+        mock.patch.object(
+            audio,
+            "list_sinks",
+            return_value=[audio.Sink(index="0", name=BT)],
+        ),
+        mock.patch.object(audio, "load_module", side_effect=iter(range(536870913, 536871000))),
+        mock.patch.object(audio, "set_default_sink"),
+        mock.patch.object(audio, "get_default_sink", return_value=BT),
+    ):
+        routing.apply([BT], [0])
+
+    assert not profiles.is_paused()
+
+
+def test_pause_is_off_by_default():
+    assert not profiles.is_paused()
+
+
+def test_pause_round_trips():
+    profiles.set_paused(True)
+    assert profiles.is_paused()
+
+    profiles.set_paused(False)
+    assert not profiles.is_paused()
+
+
+def test_clearing_a_pause_that_was_never_set_is_safe():
+    profiles.set_paused(False)
+
+    assert not profiles.is_paused()
+
+
+def test_pause_survives_state_being_cleared(desk):
+    """stop clears state.json, so the marker cannot live inside it."""
+    profiles.set_paused(True)
+    profiles.clear_state()
+
+    assert profiles.is_paused()

@@ -73,6 +73,22 @@ def check_pactl() -> Check:
     )
 
 
+def check_paplay() -> Check:
+    """Calibration plays its chirp through paplay to target one sink.
+
+    Not a blocker for routing, which is why this warns rather than fails.
+    """
+    path = shutil.which("paplay")
+    if path:
+        return Check("paplay", PASS, path)
+    return Check(
+        "paplay",
+        WARN,
+        "not found on PATH, so calibration cannot play its chirp",
+        "sudo apt install pulseaudio-utils (routing works without it)",
+    )
+
+
 def check_server() -> Check:
     try:
         info = audio.server_info()
@@ -206,6 +222,7 @@ def collect_checks() -> list[Check]:
         )
         return checks
 
+    checks.append(check_paplay())
     checks.append(check_server())
 
     bluetooth_sinks = [s.name for s in audio.list_sinks() if bluetooth.is_bluetooth_sink(s.name)]

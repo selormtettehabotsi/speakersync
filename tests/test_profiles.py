@@ -145,3 +145,18 @@ def test_profiles_written_before_calibration_existed_read_as_manual():
     profile = profiles.Profile.from_dict("desk", {"sinks": ["a"], "delays": [0.0]})
 
     assert profile.offsets_source == profiles.OFFSETS_MANUAL
+
+
+def test_forget_removes_a_profile():
+    profiles.save_profile(profiles.Profile(name="desk", sinks=["a"], delays=[0.0]))
+
+    profiles.delete_profile("desk")
+
+    assert "desk" not in profiles.load_profiles()
+
+
+def test_forget_an_unknown_profile_is_an_error_with_remediation():
+    with pytest.raises(ProfileError) as excinfo:
+        profiles.delete_profile("nope")
+
+    assert excinfo.value.remediation

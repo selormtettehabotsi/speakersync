@@ -1,0 +1,7 @@
+# This tool only runs on Linux, so everything is stored and checked out with
+# LF regardless of the machine it is edited on. Without this, a Windows
+# checkout rewrites line endings and the systemd unit, shell snippets and
+# Python files land with CRLF on the machine that has to run them.
+* text=auto eol=lf
+*.png binary
+*.wav binary

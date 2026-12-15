@@ -59,7 +59,17 @@ All notable changes to this project are documented here. The format follows
 - `status` warns when a route's modules are no longer loaded, which is what a
   Bluetooth device taking its loopback with it looks like.
 
+- `forget <name>` deletes a saved profile.
+- `doctor` checks for `paplay`, which calibration needs to target one sink.
+- A CI job installs without the calibration extra and exercises routing, so
+  the standard-library-only guarantee is enforced rather than assumed.
+
 ### Fixed
+
+- `speakersync stop` is no longer undone by a running watcher. Stopping records
+  the intent in a marker that outlives `state.json`, and any watcher holds off
+  until the user routes again. Previously a watched route came back within one
+  interval, leaving no way to silence it short of killing the watcher.
 
 - Server detection tests for PipeWire before PulseAudio. `pipewire-pulse`
   announces itself as "PulseAudio (on PipeWire 1.0.5)", so the previous order

@@ -27,3 +27,34 @@ jobs:
         run: mypy speakersync
       - name: Test
         run: pytest -q
+
+  routing-only:
+    # The spec requires core routing to work with the standard library alone.
+    # Installing without the calibration extra is the only way that stays true:
+    # a stray top-level numpy import would pass the job above and break every
+    # user who only wanted to route audio.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install without the calibration extra
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e '.[dev]'
+      - name: Confirm the extras really are absent
+        run: |
+          ! python -c "import numpy" 2>/dev/null
+          ! python -c "import scipy" 2>/dev/null
+          ! python -c "import sounddevice" 2>/dev/null
+      - name: Routing commands must still work
+        run: |
+          python -m speakersync --help
+          python -m speakersync apply --sinks fake_a fake_b --delays 0 180 --dry-run
+      - name: Calibration must fail with an actionable message, not a traceback
+        run: |
+          python -m speakersync apply --sinks a b --calibrate 2>&1 | tee out.txt || true
+          grep -q "calibration" out.txt
+      - name: Test
+        run: pytest -q

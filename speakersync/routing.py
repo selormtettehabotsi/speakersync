@@ -178,6 +178,8 @@ def apply(
         skipped_sinks=skipped,
     )
     profiles.save_state(state)
+    # Routing again is intent to route, so it lifts any user-requested pause.
+    profiles.set_paused(False)
     return state
 
 

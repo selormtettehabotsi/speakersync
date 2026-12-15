@@ -58,6 +58,9 @@ These are load-bearing. Violating one produces a tool that does not work.
   pipewire-pulse, so passing it risks the module failing to load.
 - Stored module indices do not mean a route is alive: a Bluetooth loopback dies
   with its device. Check against `pactl list short modules`.
+- `stop` must beat a running watcher, or it is undone within one interval. The
+  pause marker is its own file because `stop` clears `state.json`. Any route
+  the user asks for (`apply`, `load`, starting a `watch`) lifts it.
 
 ## Status
 

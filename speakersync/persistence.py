@@ -140,14 +140,24 @@ def _subscribe(wake: threading.Event, stop: threading.Event) -> None:
 
 
 def needs_reapply(
-    profile: profiles.Profile, available: set[str], state: profiles.State, live: bool
+    profile: profiles.Profile,
+    available: set[str],
+    state: profiles.State,
+    live: bool,
+    paused: bool = False,
 ) -> bool:
     """Whether the profile can and should be routed right now.
 
     Reapply only when every target is back. Routing to a subset here would
     silently turn a two-speaker setup into a one-speaker one and then never
     revisit it, which is worse than waiting.
+
+    A user-requested stop wins over everything: without that, `speakersync
+    stop` would be undone within one interval and there would be no way to
+    silence a watched route short of killing the watcher.
     """
+    if paused:
+        return False
     if any(sink not in available for sink in profile.sinks):
         return False
     if state.profile == profile.name and live and list(state.sinks) == list(profile.sinks):
@@ -169,6 +179,8 @@ def watch_profile(
     """
     profile = profiles.get_profile(name)
     report = on_event or (lambda message: print(message, flush=True))
+    # Asking for a watch is itself intent to route, so it lifts an earlier stop.
+    profiles.set_paused(False)
 
     wake = threading.Event()
     stop = threading.Event()
@@ -185,14 +197,22 @@ def watch_profile(
 
     checks = 0
     reapplied = 0
+    was_paused = False
     report(f"Watching '{name}' for {len(profile.sinks)} device(s). Press Ctrl+C to stop.")
     try:
         while max_checks is None or checks < max_checks:
             checks += 1
             try:
+                paused = profiles.is_paused()
+                if paused and not was_paused:
+                    report("Routing stopped by hand; holding off until you route again.")
+                was_paused = paused
+
                 available = {s.name for s in audio.list_sinks(include_virtual=True)}
                 state = profiles.load_state()
-                if needs_reapply(profile, available, state, routing.route_is_live(state)):
+                if needs_reapply(
+                    profile, available, state, routing.route_is_live(state), paused=paused
+                ):
                     routing.apply(
                         profile.sinks,
                         profile.delays,

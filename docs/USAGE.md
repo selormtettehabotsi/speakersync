@@ -289,6 +289,7 @@ Clean up with `pactl unload-module <index>` for each fake sink.
 | `... --dry-run` | Print the commands without running them |
 | `speakersync load desk` | Apply a saved profile |
 | `speakersync profiles` | List saved profiles |
+| `speakersync forget desk` | Delete a saved profile |
 | `speakersync status` | Show active route and delays |
 | `speakersync stop` | Tear down and restore normal output |
 | `... --allow-missing` | Route to connected sinks only, warn about the rest |

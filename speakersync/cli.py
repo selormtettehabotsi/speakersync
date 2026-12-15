@@ -110,6 +110,9 @@ def build_parser() -> argparse.ArgumentParser:
         "--disable", action="store_true", help="Stop and disable the unit before removing it"
     )
 
+    forget_parser = sub.add_parser("forget", help="Delete a saved profile")
+    forget_parser.add_argument("name")
+
     sub.add_parser("profiles", help="List saved profiles")
     sub.add_parser("status", help="Show the active virtual sink, targets, and delays")
     sub.add_parser("stop", help="Tear down routing and restore normal output")
@@ -356,13 +359,26 @@ def cmd_uninstall_service(args: argparse.Namespace) -> int:
 
 def cmd_stop() -> int:
     state = routing.status()
+    watched = state.profile or ""
     if not state.module_indices:
-        print("Nothing to stop.")
+        # Still pause: a watcher may be about to route something.
+        profiles.set_paused(True)
+        print("Nothing to stop. Watchers will hold off until you route again.")
         return EXIT_OK
+
     stale = routing.teardown()
+    profiles.set_paused(True)
     print("Routing torn down; default output restored.")
     if stale:
         print(f"Note: {len(stale)} module(s) were already gone and have been cleared from state.")
+    resume = f"speakersync load {watched}" if watched else "speakersync apply --sinks ..."
+    print(f"Any watcher is now holding off. Resume with: {resume}")
+    return EXIT_OK
+
+
+def cmd_forget(args: argparse.Namespace) -> int:
+    profiles.delete_profile(args.name)
+    print(f"Deleted profile '{args.name}'.")
     return EXIT_OK
 
 
@@ -378,6 +394,8 @@ def main(argv: list[str] | None = None) -> int:
             return cmd_apply(args)
         if args.command == "calibrate":
             return cmd_calibrate(args)
+        if args.command == "forget":
+            return cmd_forget(args)
         if args.command == "watch":
             return cmd_watch(args)
         if args.command == "install-service":

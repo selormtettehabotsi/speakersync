@@ -164,6 +164,11 @@ login restore and reconnect handling are one process rather than two things
 that can disagree. Without `--enable` it writes the file and prints the
 `systemctl` commands. Remove it with `speakersync uninstall-service --disable`.
 
+`speakersync stop` beats a running watcher. Stopping records that you meant it,
+and any watcher holds off until you route again with `apply`, `load`, or a
+fresh `watch`. Without that, `stop` would be undone within one interval and
+there would be no way to silence a watched route short of killing the watcher.
+
 If a device is switched off when you load a profile, SpeakerSync says so and
 offers the two ways forward rather than refusing blankly:
 
