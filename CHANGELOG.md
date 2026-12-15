@@ -40,6 +40,13 @@ All notable changes to this project are documented here. The format follows
   extras. Each failure prints the command that fixes it, and the exit code is
   non-zero only when something will actually stop routing from working.
 
+- Calibration (M3): a 500Hz to 8kHz chirp played at each sink in turn through
+  `paplay`, captured through the default input, and cross-correlated against
+  the emitted signal. Five repeats per device, median taken, offsets
+  normalised so the slowest device waits for nobody, and any result outside
+  0 to 500ms refused as a failed capture. Wired into `apply --calibrate` and
+  `calibrate <name>`.
+
 ### Fixed
 
 - Server detection tests for PipeWire before PulseAudio. `pipewire-pulse`

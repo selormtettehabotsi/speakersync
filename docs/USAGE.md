@@ -161,6 +161,35 @@ volume.
 
 Measured reference: on a Latitude 5490 with an SBC speaker, 180ms was correct.
 
+### Measuring it instead
+
+If you installed the calibration extra, SpeakerSync can measure the offsets for
+you rather than making you guess:
+
+```bash
+speakersync apply --sinks bluez_output.55_A1_73_84_EE_6F.1 alsa_output.pci-0000_00_1f.3.analog-stereo --calibrate --name desk
+```
+
+It plays a short chirp at each output in turn and records through your
+microphone, five times per device, taking the median so one bad capture cannot
+skew the result. Keep the room quiet and the laptop still while it runs, and
+turn the volume up enough that the microphone actually hears each output.
+
+Only the difference between devices matters, so microphone latency and the
+distance to each speaker cancel out, provided you do not move the laptop
+between measurements.
+
+To re-measure a profile you already have, which is the thing to do when
+alignment has drifted:
+
+```bash
+speakersync calibrate desk
+```
+
+Add `--apply` to route with the new numbers immediately. If a measurement comes
+back outside 0 to 500ms, SpeakerSync refuses it rather than saving a bad
+profile: that is a failed capture, not a real latency.
+
 ## 8. Save and reuse
 
 Any `apply` with `--name` saves a profile:
@@ -216,6 +245,8 @@ Clean up with `pactl unload-module <index>` for each fake sink.
 | Command | What it does |
 |---|---|
 | `speakersync doctor` | Check the environment and report problems |
+| `... --calibrate` | Measure the offsets instead of passing `--delays` |
+| `speakersync calibrate desk` | Re-measure offsets for a saved profile |
 | `speakersync devices` | List outputs with type and adapter |
 | `speakersync apply --sinks A B` | Route to the named sinks |
 | `... --delays 0 180` | Per-sink offset in ms, order matches `--sinks` |

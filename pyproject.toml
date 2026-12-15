@@ -47,8 +47,12 @@ strict = true
 warn_unused_ignores = true
 
 [[tool.mypy.overrides]]
-module = ["scipy.*", "sounddevice.*"]
+# The calibration extras are imported lazily and handled as Any, so nothing
+# here imports them statically and their stubs are never needed. Recent numpy
+# stubs also use PEP 695 syntax that mypy rejects when targeting 3.11.
+module = ["numpy.*", "scipy.*", "sounddevice.*"]
 ignore_missing_imports = true
+follow_imports = "skip"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

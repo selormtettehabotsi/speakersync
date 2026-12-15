@@ -52,8 +52,7 @@ These are load-bearing. Violating one produces a tool that does not work.
 
 ## Status
 
-M1 and M2 are complete. M3 (calibration) and M4 (persistence and `watch`) are
-not implemented; `calibration.py` is a stub.
+M1, M2, and M3 are complete. M4 (persistence and `watch`) is not implemented.
 
 Validated across two hardware sessions on a Dell Latitude 5490, Ubuntu 24.04,
 PipeWire 1.0.5, Intel Wireless-AC 8265 as `hci0`, with a BTK10 speaker and
@@ -63,8 +62,9 @@ resolution, multi-output playback, profile backward compatibility, and the
 
 **Not yet validated on hardware:** `doctor` output, `nmcli` band detection,
 whether two simultaneous Bluetooth streams actually stutter on this radio, and
-all of M3. Tests covering those assert captured output shapes, not observed
-behaviour.
+all of calibration. The calibration maths is verified against synthetic signals
+with injected delays, which is real verification of the arithmetic but says
+nothing about whether a chirp survives a room and a microphone.
 
 If `doctor` reports a problem on the reference configuration described above
 (unprivileged, `pactl` present, PipeWire 1.0.5, one adapter, one or two

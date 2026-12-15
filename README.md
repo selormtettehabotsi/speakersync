@@ -239,7 +239,7 @@ present, so it runs in a container.
 
 - [x] M1: routing, profiles, and the core CLI
 - [x] M2: `doctor` environment checks
-- [ ] M3: automatic latency calibration
+- [x] M3: automatic latency calibration
 - [ ] M4: systemd user unit and reconnect handling
 
 ## Licence

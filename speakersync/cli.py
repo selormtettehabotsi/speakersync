@@ -3,7 +3,7 @@ from __future__ import annotations
 import argparse
 import sys
 
-from . import audio, bluetooth, doctor, profiles, routing
+from . import audio, bluetooth, calibration, doctor, profiles, routing
 from .errors import SpeakerSyncError
 
 EXIT_OK = 0
@@ -36,6 +36,11 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="MS",
         help="Per-sink offsets in ms, in the same order as --sinks. Defaults to zeros.",
     )
+    apply_parser.add_argument(
+        "--calibrate",
+        action="store_true",
+        help="Measure the offsets instead of using --delays",
+    )
     apply_parser.add_argument("--name", metavar="PROFILE", help="Save the result as a profile")
     apply_parser.add_argument(
         "--base-latency",
@@ -57,6 +62,16 @@ def build_parser() -> argparse.ArgumentParser:
     load_parser.add_argument("name")
     load_parser.add_argument("--base-latency", type=float, metavar="MS")
     load_parser.add_argument("--dry-run", action="store_true")
+
+    calibrate_parser = sub.add_parser(
+        "calibrate", help="Re-measure the offsets for an existing profile"
+    )
+    calibrate_parser.add_argument("name")
+    calibrate_parser.add_argument(
+        "--apply",
+        action="store_true",
+        help="Apply the profile with the new offsets once measured",
+    )
 
     sub.add_parser("profiles", help="List saved profiles")
     sub.add_parser("status", help="Show the active virtual sink, targets, and delays")
@@ -116,9 +131,36 @@ def _run_route(
     return state
 
 
+def _announce_calibration(sinks: list[str]) -> None:
+    print(f"Measuring offsets for {len(sinks)} output(s). This plays a short chirp at each.")
+    print("Keep the room quiet and the laptop still, and raise the volume enough to be heard.")
+
+
 def cmd_apply(args: argparse.Namespace) -> int:
-    delays = args.delays if args.delays is not None else [0.0] * len(args.sinks)
-    state = _run_route(args.sinks, delays, args.base_latency, args.dry_run, args.name or "")
+    if args.calibrate and args.delays is not None:
+        raise SpeakerSyncError(
+            "--calibrate and --delays cannot be used together",
+            remediation="Drop --delays to measure the offsets, or drop --calibrate to use yours.",
+        )
+
+    if args.calibrate:
+        _announce_calibration(args.sinks)
+        delays = calibration.measure_offsets(args.sinks)
+        offsets_source = profiles.OFFSETS_CALIBRATED
+        for sink, delay in zip(args.sinks, delays, strict=True):
+            print(f"  measured {sink}  +{delay:g}ms")
+    else:
+        delays = args.delays if args.delays is not None else [0.0] * len(args.sinks)
+        offsets_source = profiles.OFFSETS_MANUAL
+
+    state = _run_route(
+        args.sinks,
+        delays,
+        args.base_latency,
+        args.dry_run,
+        args.name or "",
+        offsets_source=offsets_source,
+    )
     if state is not None and args.name:
         profiles.save_profile(
             profiles.Profile(
@@ -126,9 +168,42 @@ def cmd_apply(args: argparse.Namespace) -> int:
                 sinks=list(args.sinks),
                 delays=list(delays),
                 base_latency_ms=args.base_latency,
+                offsets_source=offsets_source,
             )
         )
         print(f"Saved profile '{args.name}'.")
+    return EXIT_OK
+
+
+def cmd_calibrate(args: argparse.Namespace) -> int:
+    profile = profiles.get_profile(args.name)
+    _announce_calibration(profile.sinks)
+
+    delays = calibration.measure_offsets(profile.sinks)
+    profiles.save_profile(
+        profiles.Profile(
+            name=profile.name,
+            sinks=list(profile.sinks),
+            delays=list(delays),
+            base_latency_ms=profile.base_latency_ms,
+            offsets_source=profiles.OFFSETS_CALIBRATED,
+        )
+    )
+    print(f"Updated profile '{profile.name}':")
+    for sink, old, new in zip(profile.sinks, profile.delays, delays, strict=True):
+        print(f"  {sink}  +{old:g}ms -> +{new:g}ms")
+
+    if args.apply:
+        _run_route(
+            profile.sinks,
+            delays,
+            profile.base_latency_ms,
+            dry_run=False,
+            name=profile.name,
+            offsets_source=profiles.OFFSETS_CALIBRATED,
+        )
+    else:
+        print(f"Apply it with: speakersync load {profile.name}")
     return EXIT_OK
 
 
@@ -205,6 +280,8 @@ def main(argv: list[str] | None = None) -> int:
             return cmd_devices()
         if args.command == "apply":
             return cmd_apply(args)
+        if args.command == "calibrate":
+            return cmd_calibrate(args)
         if args.command == "load":
             return cmd_load(args)
         if args.command == "profiles":
