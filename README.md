@@ -114,12 +114,16 @@ it in. Read the apt output before confirming. If apt proposes *removing*
 `pipewire-pulse`, stop, because that would swap out your audio server instead of
 adding a CLI to it.
 
-If you want calibration as well, add PortAudio, which `sounddevice` needs at
-import time:
+If you want calibration as well, add PortAudio and the ALSA bridge it reaches
+the sound server through. `sounddevice` imports with `libportaudio2` alone and
+then finds nothing to record from, so both are needed:
 
 ```bash
-sudo apt install libportaudio2
+sudo apt install libportaudio2 libasound2-plugins
 ```
+
+`speakersync doctor` reports how many capture devices PortAudio can see, which
+is the quickest way to tell the two apart.
 
 Then:
 
@@ -162,7 +166,9 @@ speakersync install-service desk --enable
 That writes `~/.config/systemd/user/speakersync.service` and runs `watch`, so
 login restore and reconnect handling are one process rather than two things
 that can disagree. Without `--enable` it writes the file and prints the
-`systemctl` commands. Remove it with `speakersync uninstall-service --disable`.
+`systemctl` commands. Remove it with `speakersync uninstall-service`, which
+stops and disables the unit before deleting the file: doing it the other way
+round leaves systemd holding a symlink to a unit that no longer exists.
 
 `speakersync stop` beats a running watcher. Stopping records that you meant it,
 and any watcher holds off until you route again with `apply`, `load`, or a

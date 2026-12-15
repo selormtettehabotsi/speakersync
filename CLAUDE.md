@@ -60,7 +60,17 @@ These are load-bearing. Violating one produces a tool that does not work.
   with its device. Check against `pactl list short modules`.
 - `stop` must beat a running watcher, or it is undone within one interval. The
   pause marker is its own file because `stop` clears `state.json`. Any route
-  the user asks for (`apply`, `load`, starting a `watch`) lifts it.
+  the user asks for (`apply`, `load`, starting a `watch`) lifts it. The
+  ordering is load-bearing: teardown's own `pactl` unloads fire the subscribe
+  events that wake a watcher, so the marker goes down **before** teardown, and
+  `apply` must not clear it when a watcher is the caller.
+- A calibration capture that missed the chirp returns a lag of exactly
+  `-(chirp samples - 1)`, which normalises to a plausible 0.0ms for a single
+  device and cancels out entirely when two devices fail the same way. Check
+  each capture, never only the result.
+- `systemctl disable` reads the unit file to learn which symlinks it owns, so
+  disable before unlinking or `default.target.wants` is left pointing at
+  nothing.
 
 ## Status
 
@@ -73,14 +83,24 @@ oraimo SpaceBuds Lite: routing, teardown, sink classification, adapter
 resolution, multi-output playback, profile backward compatibility, and the
 80ms contention floor firing correctly with two Bluetooth sinks on one adapter.
 
-**Not yet validated on hardware:** `doctor` output, `nmcli` band detection,
-whether two simultaneous Bluetooth streams actually stutter on this radio, all
-of calibration, and all of M4. The calibration maths is verified against
-synthetic signals with injected delays, which is real verification of the
-arithmetic but says nothing about whether a chirp survives a room and a
-microphone. The watch loop is tested with an injected waiter over scripted sink
-states, which exercises the decision logic but never a real reconnection, and
-the systemd unit has never been loaded by systemd.
+A third session ran against a real PulseAudio 17.0 server (WSL Ubuntu 24.04,
+systemd as PID 1, null sinks standing in for speakers). It validated the full
+routing cycle, `doctor` against genuine PulseAudio, D1 and `--allow-missing`,
+the watch loop reapplying on a real reconnection, the whole systemd unit
+lifecycle, and the calibration arithmetic through a real audio stack against
+injected delays of 60, 180 and 300ms. It found three bugs, all since fixed:
+`stop` losing a race with the watcher it wakes, a failed capture being averaged
+into the calibration median, and `uninstall-service` stranding a systemd
+symlink.
+
+**Not yet validated on hardware:** `nmcli` band detection, whether two
+simultaneous Bluetooth streams actually stutter on this radio, and the one part
+of calibration no stand-in can cover, which is whether a chirp survives a room
+and a microphone. The 180ms reference remains the gate for that. `sounddevice`
+capture itself is also unexercised: PortAudio needs `libasound2-plugins` to
+reach the server, which would not install on the test machine, so the capture
+path was verified through `parecord` instead while the code still uses
+`sounddevice`.
 
 If `doctor` reports a problem on the reference configuration described above
 (unprivileged, `pactl` present, PipeWire 1.0.5, one adapter, one or two

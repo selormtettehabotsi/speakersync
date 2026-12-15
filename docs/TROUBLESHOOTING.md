@@ -338,6 +338,73 @@ If `status` warns that some modules are no longer loaded, a device went away
 and took its loopback with it. Reapply the profile, or `speakersync stop` to
 clear the stale state.
 
+### Calibration says it cannot record, or finds no capture device
+
+`sounddevice` imports successfully as soon as `libportaudio2` is present, but
+PortAudio reaches a PulseAudio or PipeWire server through the ALSA bridge,
+which is a separate package. Without it PortAudio sees no devices at all and
+recording fails from inside the library.
+
+```bash
+speakersync doctor
+```
+
+The calibration-extras line reports the count, so a healthy machine says how
+many capture devices it found. If it says none:
+
+```bash
+sudo apt install libasound2-plugins
+```
+
+Confirm the server itself has a source, which is a different question from
+whether PortAudio can reach it:
+
+```bash
+pactl list short sources
+```
+
+### Calibration returns 0ms, or a suspiciously round number
+
+A capture that never contained the chirp used to be averaged in with the good
+ones. It is now discarded, and a run that discards any says so:
+
+```
+note: discarded 2 of 5 captures for bluez_output.55_A1_73_84_EE_6F.1 as
+unusable; measured from the remaining 3
+```
+
+An occasional discard is normal. Most or all of them discarded means the
+microphone is not hearing the speaker: raise the playback volume, move the
+microphone nearer, and keep the room quiet. The command stops with that advice
+rather than saving a profile marked calibrated that carries a number nothing
+measured.
+
+To check the maths without speakers, route a null sink through a loopback with
+a known delay and calibrate against that. Injected 60ms, 180ms and 300ms should
+come back proportional; a constant offset or a wrong scale points at the chirp,
+the correlation, or the sample-to-millisecond conversion.
+
+### `systemctl --user` reports the unit as not-found but it is still listed
+
+An older build of `uninstall-service` removed the unit file without disabling
+it first, stranding a symlink that points at nothing:
+
+```bash
+ls -l ~/.config/systemd/user/default.target.wants/speakersync.service
+```
+
+Remove it and reload:
+
+```bash
+rm ~/.config/systemd/user/default.target.wants/speakersync.service
+```
+
+```bash
+systemctl --user daemon-reload
+```
+
+Current builds disable before removing, so this cannot recur.
+
 ### Running as root
 
 `pactl` fails under `sudo`, because the audio server is a per-user session
@@ -361,4 +428,7 @@ bluetoothctl devices Connected                # connected Bluetooth devices
 busctl tree org.bluez --list                  # adapters and device paths
 pw-link -l                                    # the live PipeWire graph
 journalctl --user -u pipewire -n 50           # recent audio server logs
+pactl list short sources                      # capture devices the server has
+systemctl --user status speakersync.service   # the watcher unit, if installed
+journalctl --user -u speakersync -n 50        # what the watcher has been doing
 ```

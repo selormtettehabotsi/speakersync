@@ -345,12 +345,59 @@ sample-to-millisecond conversion, and it is detectable on the first run rather
 than after weeks of trusting a number nobody can check. Treat this as a
 pass/fail gate on M3, not a note.
 
+*Loopback verification, third session:* the gate was exercised without
+speakers by routing a `module-null-sink` through a `module-loopback` with a
+known `latency_msec` and correlating the capture of the second sink's monitor
+against the chirp. Injected 60ms measured 49.8, 180ms measured 194.2, and 300ms
+measured 317.5. The relationship is proportional with no constant offset, which
+is what the 40-or-400 reading was meant to expose; the residual is
+capture-start jitter in the harness rather than the correlation. This verifies
+the chirp, the WAV write, `paplay --device` targeting, the correlation and the
+sample-to-millisecond conversion against a real sound server. It says nothing
+about a room or a microphone, which remains the one part of M3 that only
+hardware can settle.
+
+*A capture must be checked before it is used.* A capture that never contained
+the chirp returns a lag of exactly `-(chirp samples - 1)`, which is -39.98ms at
+the default chirp length and sample rate, because the correlation peaks at
+index 0. Observed twice in five captures on a real stack. Such a reading is not
+a measurement and must never reach the median: a single device's failed run
+normalises to a plausible-looking 0.0ms, and two devices failing identically
+cancel out of the normalised differences entirely, so a plausibility check on
+the *result* cannot see either case. Each capture therefore carries a
+prominence score, the correlation peak over its median background, and is used
+only when the lag is non-negative and the peak clears the floor. The floor is a
+ratio and so does not move with microphone gain: measured, noise containing no
+chirp scores 5.9 to 7.8 at every level tried, a chirp at the edge of audibility
+scores 43 and up, and a clean one scores in the hundreds.
+
 **M4: Persistence.** A systemd **user** unit that restores a chosen profile on
 login, plus `watch` using `pw-mon` or the BlueZ D-Bus interface to reapply a
 profile when a target sink reappears.
 
 *Acceptance:* power-cycling a Bluetooth speaker restores multi-output routing
 with no manual command.
+
+*`stop` must beat a running watcher, and the ordering is the whole problem.*
+Teardown unloads modules through `pactl`, and those unloads fire the very
+`pactl subscribe` events that wake a watcher. So `stop` systematically wakes
+the watcher it is racing. The pause marker must therefore be written **before**
+teardown, never after; `apply` must not clear the marker when a watcher is the
+caller, or the watcher's own reapply erases the pause that `stop` just wrote;
+and the loop must re-read the marker immediately before applying, because the
+sink probes between the top of a tick and the apply take several `pactl` round
+trips. If the marker still appears while a route is being built, the watcher
+tears that route back down: the user asked for silence once and should not
+have to ask twice. Verified under systemd, where `ExecStop` genuinely overlaps
+a live watcher, and by hand with a two-second poll interval.
+
+*Uninstalling must leave systemd with nothing pointing at the unit.*
+`systemctl disable` reads the unit file's `[Install]` section to learn which
+symlinks it owns, so the file has to still exist when the disable runs.
+Removing it first strands `default.target.wants/speakersync.service` pointing
+at nothing, and systemd then reports the unit as not-found while the symlink
+sits there, logging a missing unit on every `daemon-reload` and every login.
+The stop-and-disable is part of uninstalling, not a flag to opt into.
 
 *D1, resolved in M4: `load` failed outright when a target device was offline.*
 

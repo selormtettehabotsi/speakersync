@@ -34,6 +34,13 @@ All notable changes to this project are documented here. The format follows
   and mitigates contention rather than declaring two speakers unsupported.
 - README prerequisites state that `pulseaudio-utils` is absent by default on
   Ubuntu 24.04 and does not replace `pipewire-pulse`.
+- The licence is declared as an SPDX expression with `license-files`, per
+  PEP 639, instead of the `project.license` TOML table and a `License ::`
+  classifier. setuptools has put an end date of 2027-Feb-18 on both, after
+  which the build stops being supported. Requires `setuptools>=77` to build.
+- `uninstall-service` always stops and disables the unit; the `--disable` flag
+  is gone. Removing a file that systemd still points at is not something to
+  opt into.
 
 - `doctor` (M2): checks privileges, `pactl`, the sound server, Bluetooth
   adapters, per-sink codec, adapter contention, WiFi band, and the calibration
@@ -63,6 +70,10 @@ All notable changes to this project are documented here. The format follows
 - `doctor` checks for `paplay`, which calibration needs to target one sink.
 - A CI job installs without the calibration extra and exercises routing, so
   the standard-library-only guarantee is enforced rather than assumed.
+- `doctor` counts the capture devices PortAudio can see. `sounddevice` imports
+  successfully with `libportaudio2` alone and then finds nothing to record
+  from, so importability on its own was reporting a pass for a stack that
+  cannot calibrate. Calibration checks the same thing before playing anything.
 
 ### Fixed
 
@@ -83,3 +94,25 @@ All notable changes to this project are documented here. The format follows
   `sbc` would wave a contended pair through.
 - `mypy` is pinned to `platform = "linux"` so Unix-gated symbols resolve the
   same way regardless of which machine runs it.
+- A watcher no longer undoes a `stop` through a timing window. Teardown's own
+  `pactl` unloads fire the subscribe events that wake a watcher, so `stop`
+  systematically woke the watcher it was racing: the marker is now written
+  before teardown rather than after, `apply` no longer clears it when a
+  watcher is the caller, and the loop re-reads it immediately before applying.
+  If a stop lands while a route is being built, the watcher tears that route
+  back down. Found by running a watcher against a real sound server; the
+  previous test set the marker between ticks, the one window the bug was
+  never in.
+- A capture that never contained the chirp is discarded instead of being
+  averaged into the median. Such a capture returns a lag of exactly minus the
+  chirp length, and a single device's failed run normalised to a
+  plausible-looking 0.0ms, so the previous build could save a profile marked
+  calibrated carrying a number it had never measured. Each capture now needs a
+  non-negative lag and a correlation peak that clears a measured prominence
+  floor, discards are reported, and no usable capture at all is an error that
+  names the volume and placement fix.
+- `uninstall-service` no longer strands a symlink in
+  `default.target.wants`. `systemctl disable` reads the unit file to learn
+  which symlinks it owns, so removing the file first left systemd reporting a
+  unit as not-found while the symlink remained. Found by loading the unit
+  under a real systemd user manager.
