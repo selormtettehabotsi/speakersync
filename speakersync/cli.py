@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import shutil
 import sys
 
 from . import audio, bluetooth, calibration, doctor, persistence, profiles, routing
@@ -103,12 +104,10 @@ def build_parser() -> argparse.ArgumentParser:
         "--enable", action="store_true", help="Enable and start the unit immediately"
     )
 
-    uninstall_parser = sub.add_parser(
-        "uninstall-service", help="Remove the systemd user unit"
-    )
-    uninstall_parser.add_argument(
-        "--disable", action="store_true", help="Stop and disable the unit before removing it"
-    )
+    sub.add_parser("uninstall-service", help="Remove the systemd user unit")
+    # No --disable flag: removing the unit while systemd still has it enabled
+    # strands a symlink in default.target.wants, so the stop-and-disable is
+    # part of uninstalling rather than something to opt into.
 
     forget_parser = sub.add_parser("forget", help="Delete a saved profile")
     forget_parser.add_argument("name")
@@ -341,19 +340,16 @@ def cmd_install_service(args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
-def cmd_uninstall_service(args: argparse.Namespace) -> int:
-    if args.disable:
-        for command in (("disable", "--now", persistence.SERVICE_NAME),):
-            code, output = persistence.systemctl(*command)
-            if code != 0:
-                print(f"warning: systemctl {' '.join(command)}: {output}", file=sys.stderr)
-
-    path = persistence.uninstall_unit()
+def cmd_uninstall_service(_args: argparse.Namespace) -> int:
+    path, problems = persistence.uninstall_unit()
     if path is None:
         print("No unit file installed.")
         return EXIT_OK
+    for problem in problems:
+        print(f"warning: {problem}", file=sys.stderr)
     print(f"Removed {path}")
-    print("Run 'systemctl --user daemon-reload' to finish.")
+    if shutil.which("systemctl") is None:
+        print("systemctl was not found; remove any references to the unit by hand.")
     return EXIT_OK
 
 

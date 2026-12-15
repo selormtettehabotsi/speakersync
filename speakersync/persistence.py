@@ -87,12 +87,43 @@ def install_unit(profile_name: str, command: str | None = None) -> Path:
     return path
 
 
-def uninstall_unit() -> Path | None:
+def uninstall_unit() -> tuple[Path | None, list[str]]:
+    """Remove the unit, leaving systemd with nothing pointing at it.
+
+    Returns the removed path and any systemctl steps that did not succeed.
+    Disabling has to happen while the unit file still exists: `systemctl
+    disable` reads the file's [Install] section to know which symlinks to
+    remove, so unlinking first strands them. A stranded symlink makes systemd
+    log a missing unit on every daemon-reload and every login.
+    """
     path = unit_path()
     if not path.exists():
-        return None
+        return None, []
+
+    problems: list[str] = []
+    try:
+        code, output = systemctl("disable", "--now", SERVICE_NAME)
+        # Not enabled, or never loaded, is the state we wanted anyway.
+        if code != 0 and not _already_absent(output):
+            problems.append(f"systemctl --user disable --now {SERVICE_NAME}: {output}")
+    except SpeakerSyncError:
+        # No systemd here, so nothing is pointing at the file. Removing it is
+        # the whole job, and the caller says so.
+        path.unlink()
+        return path, problems
+
     path.unlink()
-    return path
+
+    code, output = systemctl("daemon-reload")
+    if code != 0:
+        problems.append(f"systemctl --user daemon-reload: {output}")
+    return path, problems
+
+
+def _already_absent(output: str) -> bool:
+    """systemctl reporting a unit it cannot find is success for our purposes."""
+    lowered = output.lower()
+    return "not loaded" in lowered or "not found" in lowered or "no such file" in lowered
 
 
 def systemctl(*args: str) -> tuple[int, str]:

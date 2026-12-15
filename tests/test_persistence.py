@@ -88,14 +88,63 @@ def test_install_is_idempotent(desk):
 def test_uninstall_removes_the_unit(desk):
     persistence.install_unit("desk", command="x")
 
-    removed = persistence.uninstall_unit()
+    with mock.patch.object(persistence, "systemctl", return_value=(0, "")):
+        removed, problems = persistence.uninstall_unit()
 
     assert removed is not None
     assert not removed.exists()
+    assert problems == []
 
 
 def test_uninstall_is_safe_when_nothing_is_installed():
-    assert persistence.uninstall_unit() is None
+    assert persistence.uninstall_unit() == (None, [])
+
+
+def test_uninstall_disables_before_unlinking(desk):
+    """Found by loading the unit for real: it left a stranded symlink.
+
+    `systemctl disable` reads the file's [Install] section to know which
+    symlinks to remove. Unlinking first leaves default.target.wants pointing
+    at nothing, and systemd then logs a missing unit on every daemon-reload.
+    """
+    persistence.install_unit("desk", command="x")
+    order: list[str] = []
+
+    def record(*args):
+        order.append(args[0])
+        return 0, ""
+
+    with mock.patch.object(persistence, "systemctl", side_effect=record):
+        removed, problems = persistence.uninstall_unit()
+
+    assert order == ["disable", "daemon-reload"]
+    assert removed is not None
+    assert problems == []
+
+
+def test_uninstall_does_not_warn_about_a_unit_systemd_never_had(desk):
+    """Disabling something already absent is the state we wanted, not a fault."""
+    persistence.install_unit("desk", command="x")
+
+    def not_loaded(*args):
+        if args[0] == "disable":
+            return 1, "Failed to disable unit: Unit speakersync.service not loaded."
+        return 0, ""
+
+    with mock.patch.object(persistence, "systemctl", side_effect=not_loaded):
+        _removed, problems = persistence.uninstall_unit()
+
+    assert problems == []
+
+
+def test_uninstall_reports_a_real_systemctl_failure(desk):
+    persistence.install_unit("desk", command="x")
+
+    with mock.patch.object(persistence, "systemctl", return_value=(1, "Access denied")):
+        removed, problems = persistence.uninstall_unit()
+
+    assert removed is not None, "the file still goes, so the user is not stuck"
+    assert any("Access denied" in p for p in problems)
 
 
 def test_executable_prefers_the_console_script():
