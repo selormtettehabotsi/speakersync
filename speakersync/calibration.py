@@ -213,6 +213,36 @@ def _play_to_sink(wav_path: Path, sink: str) -> None:
         )
 
 
+NO_INPUT_REMEDIATION = (
+    "PortAudio can see no capture device. On a desktop Ubuntu this usually "
+    "means the ALSA-to-PulseAudio bridge is missing: sudo apt install "
+    "libasound2-plugins. Confirm a source exists with: pactl list short sources"
+)
+
+
+def count_input_devices() -> int:
+    """How many capture devices PortAudio can see.
+
+    sounddevice imports cleanly with libportaudio2 alone, then finds nothing to
+    record from when the ALSA-to-PulseAudio bridge is absent. Observed on a
+    real system, where it surfaced as a PortAudio error from inside rec().
+    """
+    sounddevice = _require("sounddevice")
+    try:
+        devices = sounddevice.query_devices()
+    except Exception:  # noqa: BLE001 - any failure here means no usable input
+        return 0
+    return sum(1 for device in devices if int(device["max_input_channels"]) > 0)
+
+
+def _require_input_device() -> None:
+    if count_input_devices() == 0:
+        raise CalibrationError(
+            "No capture device is available to record the chirp",
+            remediation=NO_INPUT_REMEDIATION,
+        )
+
+
 def measure_sink_lag_ms(
     sink: str,
     chirp: Any,
@@ -223,6 +253,7 @@ def measure_sink_lag_ms(
     """Median of the usable captures. A single bad one must not skew the result."""
     numpy = _require("numpy")
     sounddevice = _require("sounddevice")
+    _require_input_device()
 
     with tempfile.TemporaryDirectory(prefix="speakersync-") as tmp:
         wav_path = Path(tmp) / "chirp.wav"

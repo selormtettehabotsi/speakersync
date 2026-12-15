@@ -13,7 +13,7 @@ import os
 import shutil
 from dataclasses import dataclass
 
-from . import audio, bluetooth
+from . import audio, bluetooth, calibration
 from .errors import SpeakerSyncError
 
 PASS = "pass"
@@ -121,7 +121,21 @@ def check_calibration_extras() -> Check:
     """
     failures = {m: err for m in CALIBRATION_MODULES if (err := _import_error(m))}
     if not failures:
-        return Check("calibration extras", PASS, "numpy, scipy, and sounddevice importable")
+        # Importable is not the same as usable: sounddevice loads with
+        # libportaudio2 alone and then sees nothing to record from.
+        inputs = _input_device_count()
+        if inputs == 0:
+            return Check(
+                "calibration extras",
+                WARN,
+                "numpy, scipy, and sounddevice import but no capture device is visible",
+                calibration.NO_INPUT_REMEDIATION,
+            )
+        return Check(
+            "calibration extras",
+            PASS,
+            f"numpy, scipy, and sounddevice importable; {inputs} capture device(s)",
+        )
 
     detail = "; ".join(f"{module}: {error}" for module, error in failures.items())
     if any("portaudio" in error.lower() for error in failures.values()):
@@ -129,6 +143,14 @@ def check_calibration_extras() -> Check:
     else:
         remediation = "pipx install '.[calibration]' (only needed for automatic calibration)"
     return Check("calibration extras", WARN, detail, remediation)
+
+
+def _input_device_count() -> int:
+    """Never let an optional probe fail the command."""
+    try:
+        return calibration.count_input_devices()
+    except Exception:  # noqa: BLE001 - advisory only
+        return 0
 
 
 def check_adapters(adapters: list[str]) -> Check:

@@ -110,8 +110,41 @@ def test_portaudio_import_failure_recommends_libportaudio2():
 
 
 def test_present_calibration_extras_pass():
-    with mock.patch.object(doctor, "_import_error", return_value=""):
-        assert doctor.check_calibration_extras().status == doctor.PASS
+    with (
+        mock.patch.object(doctor, "_import_error", return_value=""),
+        mock.patch.object(doctor, "_input_device_count", return_value=1),
+    ):
+        check = doctor.check_calibration_extras()
+
+    assert check.status == doctor.PASS
+    assert "1 capture device" in check.detail
+
+
+def test_importable_extras_with_no_capture_device_warn():
+    """Found on a real system: sounddevice imported fine and saw nothing.
+
+    libportaudio2 alone is enough to import. Recording also needs the
+    ALSA-to-PulseAudio bridge, and without it rec() fails with a PortAudio
+    error that says nothing about what to install. Reporting PASS here sends
+    the user to calibrate and let it break there.
+    """
+    with (
+        mock.patch.object(doctor, "_import_error", return_value=""),
+        mock.patch.object(doctor, "_input_device_count", return_value=0),
+    ):
+        check = doctor.check_calibration_extras()
+
+    assert check.status == doctor.WARN
+    assert "no capture device" in check.detail
+    assert "libasound2-plugins" in check.remediation
+
+
+def test_a_failing_input_probe_never_breaks_doctor():
+    """The probe is advisory, so an exception in it must not escape."""
+    with mock.patch.object(
+        doctor.calibration, "count_input_devices", side_effect=RuntimeError("portaudio")
+    ):
+        assert doctor._input_device_count() == 0
 
 
 def test_adapters_are_counted_and_named():
@@ -225,6 +258,8 @@ def _known_good_environment() -> list:
         mock.patch.object(doctor.bluetooth, "sink_codecs", return_value={BTK10: "sbc"}),
         mock.patch.object(doctor.bluetooth, "wifi_on_24ghz", return_value=None),
         mock.patch.object(doctor, "_import_error", return_value=""),
+        # A laptop has a built-in microphone, so PortAudio sees one input.
+        mock.patch.object(doctor, "_input_device_count", return_value=1),
     ]
 
 

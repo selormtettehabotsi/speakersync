@@ -169,7 +169,17 @@ def test_measure_offsets_takes_the_median_of_repeats():
 def _fake_require(module: str):
     """numpy and scipy are real here; only sounddevice is stubbed out."""
     if module == "sounddevice":
-        return mock.Mock(rec=mock.Mock(return_value=np.zeros((SR, 1))), wait=mock.Mock())
+        return mock.Mock(
+            rec=mock.Mock(return_value=np.zeros((SR, 1))),
+            wait=mock.Mock(),
+            # One usable capture device, as a machine with a microphone reports.
+            query_devices=mock.Mock(
+                return_value=[
+                    {"name": "monitor", "max_input_channels": 0},
+                    {"name": "mic", "max_input_channels": 1},
+                ]
+            ),
+        )
     return __import__(module)
 
 
