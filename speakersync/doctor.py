@@ -139,9 +139,12 @@ def check_calibration_extras() -> Check:
 
     detail = "; ".join(f"{module}: {error}" for module, error in failures.items())
     if any("portaudio" in error.lower() for error in failures.values()):
-        remediation = "sudo apt install libportaudio2"
+        remediation = "sudo apt install libportaudio2 libasound2-plugins"
     else:
-        remediation = "pipx install '.[calibration]' (only needed for automatic calibration)"
+        remediation = (
+            "pipx install '.[calibration]' (only needed for automatic calibration). "
+            "sounddevice also needs: sudo apt install libportaudio2 libasound2-plugins"
+        )
     return Check("calibration extras", WARN, detail, remediation)
 
 

@@ -96,8 +96,13 @@ def test_missing_calibration_extras_only_warns():
     assert "calibration" in check.remediation
 
 
-def test_portaudio_import_failure_recommends_libportaudio2():
-    """sounddevice raises at import when the C library is absent."""
+def test_portaudio_import_failure_recommends_both_system_packages():
+    """sounddevice raises at import when the C library is absent.
+
+    It names both packages because installing only libportaudio2 gets the
+    import working and then finds no capture device, which is the state this
+    project actually hit.
+    """
 
     def missing_portaudio(module: str) -> str:
         return "PortAudio library not found" if module == "sounddevice" else ""
@@ -106,7 +111,17 @@ def test_portaudio_import_failure_recommends_libportaudio2():
         check = doctor.check_calibration_extras()
 
     assert check.status == doctor.WARN
-    assert check.remediation == "sudo apt install libportaudio2"
+    assert "libportaudio2" in (check.remediation or "")
+    assert "libasound2-plugins" in (check.remediation or "")
+
+
+def test_absent_extras_name_the_system_packages_too():
+    """Installing the Python packages alone is not enough to record."""
+    with mock.patch.object(doctor, "_import_error", return_value="No module named 'numpy'"):
+        check = doctor.check_calibration_extras()
+
+    assert "pipx install" in (check.remediation or "")
+    assert "libasound2-plugins" in (check.remediation or "")
 
 
 def test_present_calibration_extras_pass():

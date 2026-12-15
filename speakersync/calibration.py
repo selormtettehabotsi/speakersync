@@ -54,8 +54,9 @@ MIN_PEAK_PROMINENCE = 20.0
 
 _EXTRAS_REMEDIATION = (
     "Install the calibration extra: pipx install '.[calibration]' "
-    "(or pip install '.[calibration]' in a venv). "
-    "If sounddevice fails to import, also: sudo apt install libportaudio2"
+    "(or pip install '.[calibration]' in a venv). sounddevice also needs two "
+    "system packages: sudo apt install libportaudio2 libasound2-plugins "
+    "(the first to import, the second to reach the sound server)"
 )
 
 
