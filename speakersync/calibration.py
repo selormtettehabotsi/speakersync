@@ -15,8 +15,9 @@ import shutil
 import subprocess
 import tempfile
 import wave
+from collections.abc import Callable
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 from .errors import CalibrationError
 
@@ -35,6 +36,21 @@ CAPTURE_DURATION_S = 1.0
 # An offset outside this range is not a measurement, it is a failed capture.
 MIN_PLAUSIBLE_OFFSET_MS = 0.0
 MAX_PLAUSIBLE_OFFSET_MS = 500.0
+
+class Measurement(NamedTuple):
+    """One sink's measured lag, with how many captures stood behind it."""
+
+    lag_ms: float
+    kept: int
+    discarded: int
+
+
+# How far a correlation peak must stand above the background to count as a
+# detection. The figure is a ratio, so it does not move with microphone gain.
+# Measured: noise with no chirp in it scores 5.9 to 7.8 at every level tried,
+# a chirp at the edge of audibility scores 43 and up, and a clean one scores in
+# the hundreds. 20 sits in the empty space between the two.
+MIN_PEAK_PROMINENCE = 20.0
 
 _EXTRAS_REMEDIATION = (
     "Install the calibration extra: pipx install '.[calibration]' "
@@ -78,8 +94,8 @@ def generate_chirp(
     return signal.astype(numpy.float32)
 
 
-def lag_samples(recording: Any, reference: Any) -> int:
-    """Offset of `reference` within `recording`, by correlation peak.
+def _lag_and_prominence(recording: Any, reference: Any) -> tuple[int, float]:
+    """Offset of `reference` within `recording`, plus how distinct the peak is.
 
     scipy.signal.correlate in "full" mode indexes from -(len(reference) - 1),
     so the peak index is shifted back by that to give a lag in samples.
@@ -96,13 +112,34 @@ def lag_samples(recording: Any, reference: Any) -> int:
             remediation="Check that the input device is capturing: run 'speakersync doctor'.",
         )
 
-    correlation = scipy_signal.correlate(rec, ref, mode="full")
+    correlation = numpy.abs(scipy_signal.correlate(rec, ref, mode="full"))
     peak = int(numpy.argmax(correlation))
-    return peak - (int(ref.size) - 1)
+    background = float(numpy.median(correlation))
+    # A flat correlation means digital silence reached the correlator: no
+    # signal, so no detection. Scoring that as infinitely prominent would let
+    # a capture of nothing through on the strength of having no background.
+    prominence = float(correlation[peak] / background) if background > 0 else 0.0
+    return peak - (int(ref.size) - 1), prominence
+
+
+def lag_samples(recording: Any, reference: Any) -> int:
+    """Offset of `reference` within `recording`, by correlation peak."""
+    return _lag_and_prominence(recording, reference)[0]
 
 
 def lag_ms(recording: Any, reference: Any, sample_rate: int = SAMPLE_RATE) -> float:
     return lag_samples(recording, reference) * 1000.0 / sample_rate
+
+
+def _usable(lag: int, prominence: float) -> bool:
+    """Reject a measurement that cannot be a real arrival.
+
+    A negative lag means the correlation peaked before the chirp could have
+    been emitted, which happens when the capture missed it entirely: the peak
+    lands at index 0 and the lag comes out at exactly minus the chirp length.
+    Observed on a real stack, where it was silently averaged into the median.
+    """
+    return lag >= 0 and prominence >= MIN_PEAK_PROMINENCE
 
 
 def normalise_offsets(lags_ms: list[float]) -> list[float]:
@@ -182,8 +219,8 @@ def measure_sink_lag_ms(
     repeats: int = REPEATS,
     sample_rate: int = SAMPLE_RATE,
     capture_s: float = CAPTURE_DURATION_S,
-) -> float:
-    """Median of several captures. A single bad one must not skew the result."""
+) -> Measurement:
+    """Median of the usable captures. A single bad one must not skew the result."""
     numpy = _require("numpy")
     sounddevice = _require("sounddevice")
 
@@ -192,6 +229,7 @@ def measure_sink_lag_ms(
         _write_wav(wav_path, chirp, sample_rate)
 
         lags: list[float] = []
+        discarded = 0
         for _ in range(repeats):
             recording = sounddevice.rec(
                 int(capture_s * sample_rate),
@@ -201,12 +239,31 @@ def measure_sink_lag_ms(
             )
             _play_to_sink(wav_path, sink)
             sounddevice.wait()
-            lags.append(lag_ms(recording, chirp, sample_rate))
+            lag, prominence = _lag_and_prominence(recording, chirp)
+            if not _usable(lag, prominence):
+                discarded += 1
+                continue
+            lags.append(lag * 1000.0 / sample_rate)
 
-    return float(numpy.median(lags))
+    if not lags:
+        raise CalibrationError(
+            f"No usable capture of the chirp on {sink} after {repeats} attempts",
+            remediation=(
+                "The microphone is not picking the chirp up. Raise the playback "
+                "volume, move the microphone nearer the speaker, keep the room "
+                "quiet, then run calibration again."
+            ),
+        )
+    return Measurement(
+        lag_ms=float(numpy.median(lags)), kept=len(lags), discarded=discarded
+    )
 
 
-def measure_offsets(sinks: list[str], repeats: int = REPEATS) -> list[float]:
+def measure_offsets(
+    sinks: list[str],
+    repeats: int = REPEATS,
+    on_note: Callable[[str], None] | None = None,
+) -> list[float]:
     """Measure each sink in turn and return per-device delays in milliseconds."""
     if not sinks:
         raise CalibrationError(
@@ -214,8 +271,16 @@ def measure_offsets(sinks: list[str], repeats: int = REPEATS) -> list[float]:
             remediation="Pass at least one sink: speakersync apply --sinks NAME --calibrate",
         )
 
+    note = on_note or (lambda _message: None)
     chirp = generate_chirp()
-    lags = [measure_sink_lag_ms(sink, chirp, repeats=repeats) for sink in sinks]
-    offsets = normalise_offsets(lags)
+    measurements = [measure_sink_lag_ms(sink, chirp, repeats=repeats) for sink in sinks]
+    for sink, measurement in zip(sinks, measurements, strict=True):
+        if measurement.discarded:
+            note(
+                f"note: discarded {measurement.discarded} of "
+                f"{measurement.discarded + measurement.kept} captures for {sink} "
+                f"as unusable; measured from the remaining {measurement.kept}"
+            )
+    offsets = normalise_offsets([m.lag_ms for m in measurements])
     validate_offsets(sinks, offsets)
     return [round(offset, 1) for offset in offsets]

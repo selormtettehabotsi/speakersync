@@ -146,16 +146,23 @@ def test_nan_offset_is_rejected():
 
 def test_measure_offsets_takes_the_median_of_repeats():
     """One bad capture out of five must not move the answer."""
-    lags = iter([180.0, 181.0, 20.0, 179.0, 180.0])
+    # (lag in samples, prominence). 48 samples is 1ms at 48kHz.
+    readings = iter(
+        [(8640, 400.0), (8688, 400.0), (960, 400.0), (8592, 400.0), (8640, 400.0)]
+    )
 
     with (
-        mock.patch.object(calibration, "lag_ms", side_effect=lambda *a, **k: next(lags)),
+        mock.patch.object(
+            calibration, "_lag_and_prominence", side_effect=lambda *a, **k: next(readings)
+        ),
         mock.patch.object(calibration, "_require", side_effect=_fake_require),
         mock.patch.object(calibration, "_play_to_sink") as play,
     ):
-        median = calibration.measure_sink_lag_ms("sink", calibration.generate_chirp())
+        measured = calibration.measure_sink_lag_ms("sink", calibration.generate_chirp())
 
-    assert median == 180.0
+    assert measured.lag_ms == 180.0
+    assert measured.kept == 5
+    assert measured.discarded == 0
     assert play.call_count == 5
 
 
@@ -243,7 +250,9 @@ def test_end_to_end_recovers_the_reference_offset():
     }
 
     def fake_measure(sink, chirp_arg, **kwargs):
-        return calibration.lag_ms(captures[sink], chirp_arg, SR)
+        return calibration.Measurement(
+            lag_ms=calibration.lag_ms(captures[sink], chirp_arg, SR), kept=5, discarded=0
+        )
 
     with mock.patch.object(calibration, "measure_sink_lag_ms", side_effect=fake_measure):
         offsets = calibration.measure_offsets(["bluez_output.x", "alsa_output.y"])
@@ -323,3 +332,134 @@ def test_calibrate_preserves_a_saved_base_latency(tmp_path, monkeypatch):
         cli.cmd_calibrate(Namespace(name="desk", apply=False))
 
     assert profiles.get_profile("desk").base_latency_ms == 120.0
+
+
+# --- the silent bad capture, found on a real audio stack ------------------
+
+
+def test_a_missed_chirp_produces_exactly_minus_the_chirp_length():
+    """Pins the signature of the failure, so it is recognisable next time.
+
+    Observed on PulseAudio: two of five captures returned -39.98ms, which is
+    -(chirp samples - 1) / 48kHz. The correlation peaked at index 0 because
+    the chirp was not in the window at all.
+    """
+    chirp = calibration.generate_chirp()
+    silence = np.zeros(SR, dtype=np.float32)
+
+    lag, prominence = calibration._lag_and_prominence(silence, chirp)
+
+    assert lag == -(chirp.size - 1)
+    assert lag * 1000.0 / SR == pytest.approx(-39.98, abs=0.01)
+    assert not calibration._usable(lag, prominence)
+
+
+def test_a_negative_lag_is_never_usable():
+    """A chirp cannot arrive before it was played, whatever the peak looks like."""
+    assert not calibration._usable(-1, 10_000.0)
+    assert calibration._usable(0, 10_000.0)
+
+
+def test_a_located_chirp_scores_far_above_the_prominence_floor():
+    chirp = calibration.generate_chirp()
+    recording = delayed_capture(chirp, 8640, SR)
+
+    lag, prominence = calibration._lag_and_prominence(recording, chirp)
+
+    assert lag == 8640
+    assert prominence > calibration.MIN_PEAK_PROMINENCE
+    assert calibration._usable(lag, prominence)
+
+
+@pytest.mark.parametrize("sigma", [0.01, 0.05, 0.1, 0.3])
+def test_noise_alone_does_not_clear_the_prominence_floor(sigma):
+    """Without this, a quiet room measures a confident number from nothing.
+
+    Prominence is a ratio, so the score does not move with microphone gain:
+    noise with no chirp in it lands in the same band at every level.
+    """
+    rng = np.random.default_rng(7)
+    chirp = calibration.generate_chirp()
+    noise = rng.normal(0.0, sigma, SR).astype(np.float32)
+
+    _lag, prominence = calibration._lag_and_prominence(noise, chirp)
+
+    assert prominence < calibration.MIN_PEAK_PROMINENCE
+
+
+def test_digital_silence_is_not_infinitely_prominent():
+    """An empty correlation has no background to stand above, not a perfect peak."""
+    chirp = calibration.generate_chirp()
+
+    lag, prominence = calibration._lag_and_prominence(np.zeros(SR), chirp)
+
+    assert prominence == 0.0
+    assert not calibration._usable(lag, prominence)
+    assert not calibration._usable(abs(lag), prominence)
+
+
+def test_a_chirp_at_the_edge_of_audibility_still_clears_the_floor():
+    """The floor must not reject a quiet speaker in a noisy room."""
+    rng = np.random.default_rng(3)
+    chirp = calibration.generate_chirp()
+    recording = np.zeros(SR, dtype=np.float64)
+    recording[8640 : 8640 + chirp.size] = chirp * 0.2
+    recording += rng.normal(0.0, 0.2, SR)
+
+    lag, prominence = calibration._lag_and_prominence(recording, chirp)
+
+    assert lag == 8640
+    assert prominence > calibration.MIN_PEAK_PROMINENCE
+
+
+def test_bad_captures_are_discarded_rather_than_averaged_in():
+    """The two -39.98ms readings must not reach the median."""
+    readings = iter(
+        [(-1919, 1.2), (8640, 400.0), (-1919, 1.1), (8688, 400.0), (8592, 400.0)]
+    )
+
+    with (
+        mock.patch.object(
+            calibration, "_lag_and_prominence", side_effect=lambda *a, **k: next(readings)
+        ),
+        mock.patch.object(calibration, "_require", side_effect=_fake_require),
+        mock.patch.object(calibration, "_play_to_sink"),
+    ):
+        measured = calibration.measure_sink_lag_ms("sink", calibration.generate_chirp())
+
+    assert measured.discarded == 2
+    assert measured.kept == 3
+    assert measured.lag_ms == pytest.approx(180.0, abs=0.1)
+
+
+def test_no_usable_capture_at_all_is_an_error_with_a_fix():
+    with (
+        mock.patch.object(calibration, "_lag_and_prominence", return_value=(-1919, 1.0)),
+        mock.patch.object(calibration, "_require", side_effect=_fake_require),
+        mock.patch.object(calibration, "_play_to_sink"),
+    ):
+        with pytest.raises(CalibrationError) as excinfo:
+            calibration.measure_sink_lag_ms("bluez_output.speaker", chirp_for_test())
+
+    assert "bluez_output.speaker" in excinfo.value.message
+    assert "volume" in excinfo.value.remediation
+
+
+def chirp_for_test():
+    return calibration.generate_chirp()
+
+
+def test_discarded_captures_are_reported_to_the_user():
+    """A marginal setup must say so, not quietly return a number."""
+    notes: list[str] = []
+
+    with mock.patch.object(
+        calibration,
+        "measure_sink_lag_ms",
+        return_value=calibration.Measurement(lag_ms=180.0, kept=3, discarded=2),
+    ):
+        calibration.measure_offsets(["bluez_output.speaker"], on_note=notes.append)
+
+    assert len(notes) == 1
+    assert "discarded 2 of 5" in notes[0]
+    assert "bluez_output.speaker" in notes[0]

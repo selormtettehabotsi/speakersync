@@ -189,7 +189,7 @@ def cmd_apply(args: argparse.Namespace) -> int:
 
     if args.calibrate:
         _announce_calibration(args.sinks)
-        delays = calibration.measure_offsets(args.sinks)
+        delays = calibration.measure_offsets(args.sinks, on_note=print)
         offsets_source = profiles.OFFSETS_CALIBRATED
         for sink, delay in zip(args.sinks, delays, strict=True):
             print(f"  measured {sink}  +{delay:g}ms")
@@ -224,7 +224,7 @@ def cmd_calibrate(args: argparse.Namespace) -> int:
     profile = profiles.get_profile(args.name)
     _announce_calibration(profile.sinks)
 
-    delays = calibration.measure_offsets(profile.sinks)
+    delays = calibration.measure_offsets(profile.sinks, on_note=print)
     profiles.save_profile(
         profiles.Profile(
             name=profile.name,
