@@ -1,5 +1,8 @@
 [build-system]
-requires = ["setuptools>=68"]
+# 77 is where PEP 639 landed: an SPDX `license` string and `license-files`.
+# Below it the build falls back to the TOML table that setuptools has put an
+# end date on.
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -8,11 +11,13 @@ version = "0.1.0"
 description = "Route one audio stream to multiple Linux outputs with per-device delay alignment"
 readme = "README.md"
 requires-python = ">=3.11"
-license = { text = "GPL-3.0-or-later" }
+license = "GPL-3.0-or-later"
+license-files = ["LICENSE"]
 classifiers = [
+    # No "License ::" classifier: deprecated alongside the TOML table, and the
+    # SPDX expression above is now the single place the licence is stated.
     "Environment :: Console",
     "Intended Audience :: End Users/Desktop",
-    "License :: OSI Approved :: GNU General Public License v3 or later (GPLv3+)",
     "Operating System :: POSIX :: Linux",
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
