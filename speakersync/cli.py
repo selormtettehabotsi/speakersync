@@ -366,8 +366,10 @@ def cmd_stop() -> int:
         print("Nothing to stop. Watchers will hold off until you route again.")
         return EXIT_OK
 
-    stale = routing.teardown()
+    # Pause first: teardown's own pactl unloads wake a watching subscriber,
+    # so the marker has to be on disk before the events that wake it.
     profiles.set_paused(True)
+    stale = routing.teardown()
     print("Routing torn down; default output restored.")
     if stale:
         print(f"Note: {len(stale)} module(s) were already gone and have been cleared from state.")

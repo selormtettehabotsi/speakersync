@@ -290,3 +290,16 @@ def test_route_is_not_live_when_pactl_fails(fake_pactl):
         audio, "list_module_indices", side_effect=PactlCommandError(["x"], "boom")
     ):
         assert not routing.route_is_live(state)
+
+
+def test_apply_lifts_a_pause_for_a_user_but_not_for_a_watcher(fake_pactl):
+    """clear_pause distinguishes the two callers of apply()."""
+    profiles.set_paused(True)
+    routing.apply(["alsa_output.analog-stereo", "bluez_output.speaker"], [0.0, 180.0])
+    assert not profiles.is_paused()
+
+    profiles.set_paused(True)
+    routing.apply(
+        ["alsa_output.analog-stereo", "bluez_output.speaker"], [0.0, 180.0], clear_pause=False
+    )
+    assert profiles.is_paused()

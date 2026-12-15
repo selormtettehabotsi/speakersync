@@ -388,3 +388,80 @@ def test_pause_survives_state_being_cleared(desk):
     profiles.clear_state()
 
     assert profiles.is_paused()
+
+
+# --- the three windows a stop can land in (found on hardware) -------------
+
+
+def test_stop_landing_during_the_sink_probe_is_honoured(desk):
+    """The window that actually failed on hardware.
+
+    `stop` tears down by calling pactl, and those unloads fire the subscribe
+    events that wake this watcher. So the marker regularly appears *after*
+    the top-of-tick read but *before* apply. Reading it once per tick let the
+    watcher reapply the route the user had just stopped.
+    """
+    messages: list[str] = []
+
+    def list_sinks_then_stop(**_kwargs):
+        profiles.set_paused(True)
+        return [audio.Sink(index="0", name=BT), audio.Sink(index="1", name=WIRED)]
+
+    with (
+        mock.patch.object(audio, "list_sinks", side_effect=list_sinks_then_stop),
+        mock.patch.object(routing, "route_is_live", return_value=False),
+        mock.patch.object(routing, "apply") as apply_mock,
+    ):
+        result = persistence.watch_profile(
+            "desk", max_checks=3, waiter=lambda _s: None, on_event=messages.append
+        )
+
+    assert apply_mock.call_count == 0
+    assert result.reapplied == 0
+    assert profiles.is_paused()
+    assert sum("holding off" in m for m in messages) == 1
+
+
+def test_stop_landing_mid_apply_tears_the_route_back_down(desk):
+    """The narrowest window: the marker appears while apply is building."""
+    messages: list[str] = []
+
+    def apply_then_stop(*_args, **_kwargs):
+        profiles.set_paused(True)
+        return routed_state(desk)
+
+    with (
+        mock.patch.object(
+            audio,
+            "list_sinks",
+            return_value=[audio.Sink(index="0", name=BT), audio.Sink(index="1", name=WIRED)],
+        ),
+        mock.patch.object(routing, "route_is_live", return_value=False),
+        mock.patch.object(routing, "apply", side_effect=apply_then_stop),
+        mock.patch.object(routing, "teardown") as teardown_mock,
+    ):
+        result = persistence.watch_profile(
+            "desk", max_checks=2, waiter=lambda _s: None, on_event=messages.append
+        )
+
+    assert teardown_mock.call_count == 1
+    assert result.reapplied == 0
+    assert any("holding off" in m for m in messages)
+
+
+def test_the_watcher_reapply_never_clears_a_pause_marker(desk):
+    """apply() lifts a pause for the user. It must not do so for a watcher."""
+    with (
+        mock.patch.object(
+            audio,
+            "list_sinks",
+            return_value=[audio.Sink(index="0", name=BT), audio.Sink(index="1", name=WIRED)],
+        ),
+        mock.patch.object(routing, "route_is_live", return_value=False),
+        mock.patch.object(routing, "apply", return_value=routed_state(desk)) as apply_mock,
+    ):
+        persistence.watch_profile(
+            "desk", max_checks=1, waiter=lambda _s: None, on_event=lambda _: None
+        )
+
+    assert apply_mock.call_args.kwargs["clear_pause"] is False

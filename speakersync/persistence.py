@@ -213,6 +213,15 @@ def watch_profile(
                 if needs_reapply(
                     profile, available, state, routing.route_is_live(state), paused=paused
                 ):
+                    # The probes above take several pactl round trips, which is
+                    # long enough for `stop` to land. Re-read the marker rather
+                    # than acting on a reading from before them.
+                    if profiles.is_paused():
+                        if not was_paused:
+                            report("Routing stopped by hand; holding off until you route again.")
+                        was_paused = True
+                        waiter(poll_seconds)
+                        continue
                     routing.apply(
                         profile.sinks,
                         profile.delays,
@@ -221,7 +230,16 @@ def watch_profile(
                         ).base_ms,
                         profile_name=profile.name,
                         offsets_source=profile.offsets_source,
+                        clear_pause=False,
                     )
+                    if profiles.is_paused():
+                        # `stop` landed while the route was being built. Undo it:
+                        # the user asked for silence and must not have to ask twice.
+                        routing.teardown()
+                        report("Routing stopped by hand; holding off until you route again.")
+                        was_paused = True
+                        waiter(poll_seconds)
+                        continue
                     reapplied += 1
                     report(f"Reapplied '{name}' to {len(profile.sinks)} output(s).")
             except SpeakerSyncError as exc:

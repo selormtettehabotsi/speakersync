@@ -115,6 +115,7 @@ def apply(
     profile_name: str = "",
     offsets_source: str = profiles.OFFSETS_MANUAL,
     allow_missing: bool = False,
+    clear_pause: bool = True,
 ) -> profiles.State:
     _validate(sinks, delays)
 
@@ -178,8 +179,11 @@ def apply(
         skipped_sinks=skipped,
     )
     profiles.save_state(state)
-    # Routing again is intent to route, so it lifts any user-requested pause.
-    profiles.set_paused(False)
+    # A user asking to route lifts any earlier stop. A watcher reapplying is
+    # not such a request: clearing the marker there would erase a pause that
+    # `stop` wrote while this call was in flight.
+    if clear_pause:
+        profiles.set_paused(False)
     return state
 
 
