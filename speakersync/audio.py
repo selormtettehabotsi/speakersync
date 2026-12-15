@@ -72,6 +72,24 @@ def sink_exists(name: str) -> bool:
     return any(s.name == name for s in list_sinks(include_virtual=True))
 
 
+def parse_module_indices(text: str) -> set[int]:
+    indices: set[int] = set()
+    for line in text.splitlines():
+        field = line.split("\t", 1)[0].strip()
+        if field.isdigit():
+            indices.add(int(field))
+    return indices
+
+
+def list_module_indices() -> set[int]:
+    """Indices of every currently loaded module.
+
+    Used to tell a route that is still running from one whose modules died
+    with the device they fed.
+    """
+    return parse_module_indices(_run(["list", "short", "modules"]))
+
+
 def load_module(module: str, **params: str | int) -> int:
     args = ["load-module", module]
     args.extend(f"{key}={value}" for key, value in params.items())

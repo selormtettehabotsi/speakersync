@@ -352,7 +352,7 @@ profile when a target sink reappears.
 *Acceptance:* power-cycling a Bluetooth speaker restores multi-output routing
 with no manual command.
 
-*D1, to design here: `load` fails outright when a target device is offline.*
+*D1, resolved in M4: `load` failed outright when a target device was offline.*
 
 Observed on hardware. With the speaker powered off, `load desk` returns:
 
@@ -375,8 +375,15 @@ sink name that was never valid. For the former, say the device is known but not
 connected and suggest reconnecting it. Consider a `--allow-missing` flag that
 routes to whatever is available and warns about the rest.
 
-This is a design note, not an M4 deliverable in itself. It is recorded here
-because reconnection handling is where it belongs.
+Both are now implemented. A sink named in a profile that is not present reports
+the device as known but disconnected and offers `--allow-missing` and `watch`;
+a sink name that was never valid still points at `devices`. `--allow-missing`
+routes to whatever is connected, records the rest in `skipped_sinks`, and
+fails only when nothing at all is available.
+
+`watch` deliberately does *not* use `--allow-missing` semantics: it waits for
+every device in the profile before reapplying, because silently settling for a
+subset and never revisiting it is worse than waiting.
 
 ---
 

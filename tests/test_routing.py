@@ -214,3 +214,79 @@ def test_apply_unloads_partial_route_when_a_module_fails(fake_pactl):
 
     assert [c.args[0] for c in fake_pactl.unload.call_args_list] == [536870913]
     assert profiles.load_state().module_indices == []
+
+
+def test_missing_sink_from_a_profile_says_the_device_is_offline(fake_pactl):
+    """D1: a known device that is switched off is not a typo."""
+    with pytest.raises(RoutingError) as excinfo:
+        routing.apply(["bluez_output.gone"], [0], profile_name="desk")
+
+    assert "not connected" in excinfo.value.message
+    assert "desk" in excinfo.value.message
+    assert "--allow-missing" in (excinfo.value.remediation or "")
+    assert "watch desk" in (excinfo.value.remediation or "")
+
+
+def test_missing_sink_without_a_profile_still_suggests_devices(fake_pactl):
+    with pytest.raises(RoutingError) as excinfo:
+        routing.apply(["typo_sink"], [0])
+
+    assert "not found" in excinfo.value.message
+    assert "speakersync devices" in (excinfo.value.remediation or "")
+
+
+def test_allow_missing_routes_to_what_is_connected(fake_pactl):
+    state = routing.apply(
+        ["bluez_output.speaker", "bluez_output.gone", "alsa_output.analog-stereo"],
+        [0, 50, 180],
+        allow_missing=True,
+    )
+
+    assert state.sinks == ["bluez_output.speaker", "alsa_output.analog-stereo"]
+    assert state.delays == [0, 180]
+    assert state.skipped_sinks == ["bluez_output.gone"]
+
+
+def test_allow_missing_still_fails_when_nothing_is_connected(fake_pactl):
+    with pytest.raises(RoutingError) as excinfo:
+        routing.apply(["gone_a", "gone_b"], [0, 0], allow_missing=True)
+
+    assert "None of the requested sinks" in excinfo.value.message
+    assert profiles.load_state().module_indices == []
+
+
+def test_skipped_sinks_round_trip_through_state(fake_pactl):
+    routing.apply(
+        ["bluez_output.speaker", "bluez_output.gone"], [0, 50], allow_missing=True
+    )
+
+    assert profiles.load_state().skipped_sinks == ["bluez_output.gone"]
+
+
+def test_route_is_live_when_every_module_is_loaded(fake_pactl):
+    state = routing.apply(["bluez_output.speaker"], [0])
+
+    with mock.patch.object(audio, "list_module_indices", return_value=set(state.module_indices)):
+        assert routing.route_is_live(state)
+
+
+def test_route_is_not_live_when_a_module_has_gone(fake_pactl):
+    """A Bluetooth loopback dies with the device it fed."""
+    state = routing.apply(["bluez_output.speaker"], [0])
+    survivors = set(state.module_indices[:-1])
+
+    with mock.patch.object(audio, "list_module_indices", return_value=survivors):
+        assert not routing.route_is_live(state)
+
+
+def test_route_is_not_live_when_nothing_is_routed():
+    assert not routing.route_is_live(profiles.State())
+
+
+def test_route_is_not_live_when_pactl_fails(fake_pactl):
+    state = routing.apply(["bluez_output.speaker"], [0])
+
+    with mock.patch.object(
+        audio, "list_module_indices", side_effect=PactlCommandError(["x"], "boom")
+    ):
+        assert not routing.route_is_live(state)

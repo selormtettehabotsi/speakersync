@@ -1,0 +1,217 @@
+"""Keeping a route alive: reconnect handling and a systemd user unit.
+
+The watcher treats sound-server events as a hint and the sink list as the
+truth. `pactl subscribe` under pipewire-pulse is known to miss sink events and
+to fire for unrelated changes, so a watcher that trusted the event stream
+would sit idle through the one reconnection it exists to catch. Events only
+shorten the wait; a timeout guarantees the check happens regardless.
+"""
+
+from __future__ import annotations
+
+import os
+import shutil
+import subprocess
+import sys
+import threading
+from collections.abc import Callable
+from dataclasses import dataclass
+from pathlib import Path
+
+from . import audio, profiles, routing
+from .errors import SpeakerSyncError
+
+SERVICE_NAME = "speakersync.service"
+DEFAULT_POLL_SECONDS = 3.0
+
+
+@dataclass(frozen=True)
+class WatchResult:
+    """What a watch loop did, for reporting and for tests."""
+
+    checks: int = 0
+    reapplied: int = 0
+
+
+def config_home() -> Path:
+    return Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
+
+
+def unit_path() -> Path:
+    return config_home() / "systemd" / "user" / SERVICE_NAME
+
+
+def executable() -> str:
+    """How the unit should invoke this tool.
+
+    Prefers the console script, since a pipx install puts it on PATH. Falls
+    back to the interpreter running now, which keeps a venv install working.
+    """
+    found = shutil.which("speakersync")
+    if found:
+        return found
+    return f"{sys.executable} -m speakersync"
+
+
+def unit_text(profile_name: str, command: str | None = None) -> str:
+    """A user unit, never a system one: the sound server is per-user.
+
+    ExecStart runs `watch`, which applies the profile once at startup and then
+    keeps reapplying it on reconnect, so login restore and reconnect handling
+    are the same process rather than two things that can disagree.
+    """
+    run = command or executable()
+    return f"""[Unit]
+Description=SpeakerSync multi-output audio routing ({profile_name})
+Documentation=https://github.com/selormtettehabotsi/speakersync
+After=pipewire.service pipewire-pulse.service wireplumber.service
+PartOf=graphical-session.target
+
+[Service]
+Type=simple
+ExecStart={run} watch {profile_name}
+ExecStop={run} stop
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target
+"""
+
+
+def install_unit(profile_name: str, command: str | None = None) -> Path:
+    profiles.get_profile(profile_name)  # fail early if the profile is unknown
+    path = unit_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(unit_text(profile_name, command), encoding="utf-8")
+    return path
+
+
+def uninstall_unit() -> Path | None:
+    path = unit_path()
+    if not path.exists():
+        return None
+    path.unlink()
+    return path
+
+
+def systemctl(*args: str) -> tuple[int, str]:
+    if shutil.which("systemctl") is None:
+        raise SpeakerSyncError(
+            "systemctl was not found on PATH",
+            remediation=(
+                "This system does not appear to use systemd. The unit file has been "
+                f"written to {unit_path()}; start it however your init system expects."
+            ),
+        )
+    result = subprocess.run(
+        ["systemctl", "--user", *args],
+        capture_output=True,
+        text=True,
+    )
+    return result.returncode, (result.stderr or result.stdout).strip()
+
+
+def _subscribe(wake: threading.Event, stop: threading.Event) -> None:
+    """Set `wake` whenever the sound server mentions a sink.
+
+    Any failure here is survivable: the loop still polls on its timeout, so a
+    missing or crashing `pactl subscribe` costs reaction time, not correctness.
+    """
+    try:
+        process = subprocess.Popen(
+            ["pactl", "subscribe"],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            text=True,
+            bufsize=1,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return
+
+    try:
+        for line in process.stdout or ():
+            if stop.is_set():
+                break
+            if "sink" in line.lower():
+                wake.set()
+    finally:
+        process.terminate()
+
+
+def needs_reapply(
+    profile: profiles.Profile, available: set[str], state: profiles.State, live: bool
+) -> bool:
+    """Whether the profile can and should be routed right now.
+
+    Reapply only when every target is back. Routing to a subset here would
+    silently turn a two-speaker setup into a one-speaker one and then never
+    revisit it, which is worse than waiting.
+    """
+    if any(sink not in available for sink in profile.sinks):
+        return False
+    if state.profile == profile.name and live and list(state.sinks) == list(profile.sinks):
+        return False
+    return True
+
+
+def watch_profile(
+    name: str,
+    poll_seconds: float = DEFAULT_POLL_SECONDS,
+    max_checks: int | None = None,
+    waiter: Callable[[float], None] | None = None,
+    on_event: Callable[[str], None] | None = None,
+) -> WatchResult:
+    """Reapply a profile whenever all of its devices are present.
+
+    Runs until interrupted. `max_checks` and `waiter` exist so the loop can be
+    driven deterministically in tests rather than by wall-clock sleeping.
+    """
+    profile = profiles.get_profile(name)
+    report = on_event or (lambda message: print(message, flush=True))
+
+    wake = threading.Event()
+    stop = threading.Event()
+    thread: threading.Thread | None = None
+    if waiter is None:
+        thread = threading.Thread(target=_subscribe, args=(wake, stop), daemon=True)
+        thread.start()
+
+        def default_waiter(timeout: float) -> None:
+            wake.wait(timeout)
+            wake.clear()
+
+        waiter = default_waiter
+
+    checks = 0
+    reapplied = 0
+    report(f"Watching '{name}' for {len(profile.sinks)} device(s). Press Ctrl+C to stop.")
+    try:
+        while max_checks is None or checks < max_checks:
+            checks += 1
+            try:
+                available = {s.name for s in audio.list_sinks(include_virtual=True)}
+                state = profiles.load_state()
+                if needs_reapply(profile, available, state, routing.route_is_live(state)):
+                    routing.apply(
+                        profile.sinks,
+                        profile.delays,
+                        base_ms=routing.resolve_base_latency(
+                            profile.sinks, profile.base_latency_ms
+                        ).base_ms,
+                        profile_name=profile.name,
+                        offsets_source=profile.offsets_source,
+                    )
+                    reapplied += 1
+                    report(f"Reapplied '{name}' to {len(profile.sinks)} output(s).")
+            except SpeakerSyncError as exc:
+                # A transient failure must not kill a long-running watcher.
+                report(f"warning: {exc.message}")
+            waiter(poll_seconds)
+    except KeyboardInterrupt:
+        report("Stopped watching.")
+    finally:
+        stop.set()
+        wake.set()
+
+    return WatchResult(checks=checks, reapplied=reapplied)

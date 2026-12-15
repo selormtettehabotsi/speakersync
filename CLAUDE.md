@@ -49,10 +49,20 @@ These are load-bearing. Violating one produces a tool that does not work.
 - A sink-name MAC is the speaker's, not the controller's. Resolve adapters
   through the `/org/bluez/hciN/dev_MAC` object path.
 - PipeWire allocates module indices from `0x20000001`, not small integers.
+- `pactl subscribe` under pipewire-pulse misses sink events and fires for
+  unrelated changes. Treat events as a hint that shortens a wait, never as the
+  source of truth; always re-read the sink list, and keep a timeout so a missed
+  event cannot stall a watcher indefinitely.
+- PipeWire's `module-loopback` documents only `source`, `sink`, `latency_msec`
+  and `rate`. `adjust_time` is a PulseAudio option and is not documented for
+  pipewire-pulse, so passing it risks the module failing to load.
+- Stored module indices do not mean a route is alive: a Bluetooth loopback dies
+  with its device. Check against `pactl list short modules`.
 
 ## Status
 
-M1, M2, and M3 are complete. M4 (persistence and `watch`) is not implemented.
+All four milestones are complete. M1 routing, M2 `doctor`, M3 calibration, M4
+persistence (`watch`, the systemd user unit, and `--allow-missing`).
 
 Validated across two hardware sessions on a Dell Latitude 5490, Ubuntu 24.04,
 PipeWire 1.0.5, Intel Wireless-AC 8265 as `hci0`, with a BTK10 speaker and
@@ -61,10 +71,13 @@ resolution, multi-output playback, profile backward compatibility, and the
 80ms contention floor firing correctly with two Bluetooth sinks on one adapter.
 
 **Not yet validated on hardware:** `doctor` output, `nmcli` band detection,
-whether two simultaneous Bluetooth streams actually stutter on this radio, and
-all of calibration. The calibration maths is verified against synthetic signals
-with injected delays, which is real verification of the arithmetic but says
-nothing about whether a chirp survives a room and a microphone.
+whether two simultaneous Bluetooth streams actually stutter on this radio, all
+of calibration, and all of M4. The calibration maths is verified against
+synthetic signals with injected delays, which is real verification of the
+arithmetic but says nothing about whether a chirp survives a room and a
+microphone. The watch loop is tested with an injected waiter over scripted sink
+states, which exercises the decision logic but never a real reconnection, and
+the systemd unit has never been loaded by systemd.
 
 If `doctor` reports a problem on the reference configuration described above
 (unprivileged, `pactl` present, PipeWire 1.0.5, one adapter, one or two

@@ -3,7 +3,7 @@ from __future__ import annotations
 import argparse
 import sys
 
-from . import audio, bluetooth, calibration, doctor, profiles, routing
+from . import audio, bluetooth, calibration, doctor, persistence, profiles, routing
 from .errors import SpeakerSyncError
 
 EXIT_OK = 0
@@ -53,6 +53,11 @@ def build_parser() -> argparse.ArgumentParser:
         ),
     )
     apply_parser.add_argument(
+        "--allow-missing",
+        action="store_true",
+        help="Route to the sinks that are connected and warn about the rest",
+    )
+    apply_parser.add_argument(
         "--dry-run",
         action="store_true",
         help="Print the pactl commands without running them",
@@ -61,6 +66,11 @@ def build_parser() -> argparse.ArgumentParser:
     load_parser = sub.add_parser("load", help="Apply a saved profile")
     load_parser.add_argument("name")
     load_parser.add_argument("--base-latency", type=float, metavar="MS")
+    load_parser.add_argument(
+        "--allow-missing",
+        action="store_true",
+        help="Route to the sinks that are connected and warn about the rest",
+    )
     load_parser.add_argument("--dry-run", action="store_true")
 
     calibrate_parser = sub.add_parser(
@@ -71,6 +81,33 @@ def build_parser() -> argparse.ArgumentParser:
         "--apply",
         action="store_true",
         help="Apply the profile with the new offsets once measured",
+    )
+
+    watch_parser = sub.add_parser(
+        "watch", help="Reapply a profile whenever its devices reconnect"
+    )
+    watch_parser.add_argument("name")
+    watch_parser.add_argument(
+        "--interval",
+        type=float,
+        default=persistence.DEFAULT_POLL_SECONDS,
+        metavar="SECONDS",
+        help="How long to wait between checks when no event arrives",
+    )
+
+    install_parser = sub.add_parser(
+        "install-service", help="Write a systemd user unit that restores a profile on login"
+    )
+    install_parser.add_argument("name")
+    install_parser.add_argument(
+        "--enable", action="store_true", help="Enable and start the unit immediately"
+    )
+
+    uninstall_parser = sub.add_parser(
+        "uninstall-service", help="Remove the systemd user unit"
+    )
+    uninstall_parser.add_argument(
+        "--disable", action="store_true", help="Stop and disable the unit before removing it"
     )
 
     sub.add_parser("profiles", help="List saved profiles")
@@ -106,6 +143,7 @@ def _run_route(
     dry_run: bool,
     name: str,
     offsets_source: str = profiles.OFFSETS_MANUAL,
+    allow_missing: bool = False,
 ) -> profiles.State | None:
     """Resolve the latency floor, then either print the plan or apply it."""
     floor = routing.resolve_base_latency(sinks, override)
@@ -122,12 +160,15 @@ def _run_route(
         base_ms=floor.base_ms,
         profile_name=name,
         offsets_source=offsets_source,
+        allow_missing=allow_missing,
     )
     print(f"Routing to {len(state.sinks)} output(s) via '{state.virtual_sink}'.")
     for sink, delay in zip(state.sinks, state.delays, strict=True):
         print(f"  {sink}  +{delay:g}ms")
     print(f"Base latency: {floor.base_ms:g}ms ({floor.reason})")
-    _print_advisories(sinks)
+    for sink in state.skipped_sinks:
+        print(f"warning: skipped {sink}, which is not connected", file=sys.stderr)
+    _print_advisories(state.sinks)
     return state
 
 
@@ -160,6 +201,7 @@ def cmd_apply(args: argparse.Namespace) -> int:
         args.dry_run,
         args.name or "",
         offsets_source=offsets_source,
+        allow_missing=args.allow_missing,
     )
     if state is not None and args.name:
         profiles.save_profile(
@@ -217,6 +259,7 @@ def cmd_load(args: argparse.Namespace) -> int:
         args.dry_run,
         profile.name,
         offsets_source=profile.offsets_source,
+        allow_missing=args.allow_missing,
     )
     if state is not None:
         print(f"Applied profile '{profile.name}'.")
@@ -247,7 +290,14 @@ def cmd_status() -> int:
     for sink, delay in zip(state.sinks, state.delays, strict=True):
         print(f"  {sink}  +{delay:g}ms")
     print(f"Base latency: {state.base_latency_ms:g}ms")
+    for sink in state.skipped_sinks:
+        print(f"  (skipped) {sink}  not connected when this route was applied")
     print(f"Modules: {', '.join(str(i) for i in state.module_indices)}")
+    if not routing.route_is_live(state):
+        print(
+            "warning: some modules are no longer loaded, so this route is not fully active. "
+            "Reapply it, or run 'speakersync stop' to clear the state."
+        )
     if state.offsets_source == profiles.OFFSETS_CALIBRATED:
         # Only measured offsets drift against a device clock. Saying this about
         # hand-typed numbers is advice about a measurement nobody took.
@@ -255,6 +305,52 @@ def cmd_status() -> int:
             "Offsets were measured once and drift over time. "
             "Re-run calibration if they slip out of sync."
         )
+    return EXIT_OK
+
+
+def cmd_watch(args: argparse.Namespace) -> int:
+    persistence.watch_profile(args.name, poll_seconds=args.interval)
+    return EXIT_OK
+
+
+def cmd_install_service(args: argparse.Namespace) -> int:
+    path = persistence.install_unit(args.name)
+    print(f"Wrote {path}")
+
+    if not args.enable:
+        print("Enable it with:")
+        print("  systemctl --user daemon-reload")
+        print(f"  systemctl --user enable --now {persistence.SERVICE_NAME}")
+        return EXIT_OK
+
+    for command in (("daemon-reload",), ("enable", "--now", persistence.SERVICE_NAME)):
+        code, output = persistence.systemctl(*command)
+        if code != 0:
+            raise SpeakerSyncError(
+                f"systemctl --user {' '.join(command)} failed: {output}",
+                remediation=(
+                    "Check the unit with: systemctl --user status "
+                    f"{persistence.SERVICE_NAME}. On a headless login you may need: "
+                    "loginctl enable-linger $USER"
+                ),
+            )
+    print(f"Enabled and started {persistence.SERVICE_NAME}.")
+    return EXIT_OK
+
+
+def cmd_uninstall_service(args: argparse.Namespace) -> int:
+    if args.disable:
+        for command in (("disable", "--now", persistence.SERVICE_NAME),):
+            code, output = persistence.systemctl(*command)
+            if code != 0:
+                print(f"warning: systemctl {' '.join(command)}: {output}", file=sys.stderr)
+
+    path = persistence.uninstall_unit()
+    if path is None:
+        print("No unit file installed.")
+        return EXIT_OK
+    print(f"Removed {path}")
+    print("Run 'systemctl --user daemon-reload' to finish.")
     return EXIT_OK
 
 
@@ -282,6 +378,12 @@ def main(argv: list[str] | None = None) -> int:
             return cmd_apply(args)
         if args.command == "calibrate":
             return cmd_calibrate(args)
+        if args.command == "watch":
+            return cmd_watch(args)
+        if args.command == "install-service":
+            return cmd_install_service(args)
+        if args.command == "uninstall-service":
+            return cmd_uninstall_service(args)
         if args.command == "load":
             return cmd_load(args)
         if args.command == "profiles":

@@ -134,6 +134,44 @@ Core routing needs nothing beyond the Python standard library. The
 `calibration` extra pulls in `numpy`, `scipy`, and `sounddevice`, so install it
 only if you want automatic offset measurement.
 
+## Surviving reconnects and reboots
+
+A Bluetooth speaker that goes to sleep takes its loopback with it. `watch`
+reapplies a profile as soon as every device in it is back:
+
+```bash
+speakersync watch desk
+```
+
+It checks the sink list on an interval and also wakes early when the sound
+server reports a sink event. The event is only a hint: `pactl subscribe` under
+`pipewire-pulse` is known to miss sink events and to fire for unrelated
+changes, so the interval is what guarantees the check actually happens.
+
+`watch` reapplies only when *every* device in the profile is present. Routing
+to whatever happens to be connected would quietly turn a two-speaker setup into
+a one-speaker one and then never revisit it.
+
+To restore a profile on login, install it as a systemd **user** unit, which is
+the right scope because the sound server is a per-user session service:
+
+```bash
+speakersync install-service desk --enable
+```
+
+That writes `~/.config/systemd/user/speakersync.service` and runs `watch`, so
+login restore and reconnect handling are one process rather than two things
+that can disagree. Without `--enable` it writes the file and prints the
+`systemctl` commands. Remove it with `speakersync uninstall-service --disable`.
+
+If a device is switched off when you load a profile, SpeakerSync says so and
+offers the two ways forward rather than refusing blankly:
+
+```bash
+speakersync load desk --allow-missing   # route to the rest, warn about the rest
+speakersync watch desk                  # wait, and apply when it returns
+```
+
 ## Documentation
 
 - [docs/USAGE.md](docs/USAGE.md) walks from a clean machine through pairing a
@@ -240,7 +278,7 @@ present, so it runs in a container.
 - [x] M1: routing, profiles, and the core CLI
 - [x] M2: `doctor` environment checks
 - [x] M3: automatic latency calibration
-- [ ] M4: systemd user unit and reconnect handling
+- [x] M4: systemd user unit and reconnect handling
 
 ## Licence
 

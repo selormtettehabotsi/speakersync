@@ -190,3 +190,28 @@ def test_format_load_module_command():
     assert audio.format_load_module_command(
         "module-loopback", source="speakersync.monitor", latency_msec=200
     ) == "pactl load-module module-loopback source=speakersync.monitor latency_msec=200"
+
+
+MODULES_SHORT = (
+    "536870913\tmodule-null-sink\tsink_name=speakersync\n"
+    "536870914\tmodule-loopback\tsource=speakersync.monitor\n"
+    "\n"
+    "malformed-row-without-index\n"
+)
+
+
+def test_parse_module_indices_reads_the_first_field():
+    assert audio.parse_module_indices(MODULES_SHORT) == {536870913, 536870914}
+
+
+def test_parse_module_indices_ignores_malformed_rows():
+    assert audio.parse_module_indices("not-a-number\tx\n\n") == set()
+
+
+def test_list_module_indices_queries_pactl():
+    runner = fake_run(MODULES_SHORT)
+    with mock.patch("subprocess.run", runner):
+        indices = audio.list_module_indices()
+
+    assert indices == {536870913, 536870914}
+    assert runner.call_args[0][0] == ["pactl", "list", "short", "modules"]

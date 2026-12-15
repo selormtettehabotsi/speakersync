@@ -270,6 +270,57 @@ pipx reinstall speakersync
 
 Or install editable in a venv for development.
 
+### The systemd unit does not start at login
+
+```bash
+systemctl --user status speakersync.service
+journalctl --user -u speakersync.service -n 50
+```
+
+It must be a **user** unit, never a system one: the sound server is a per-user
+session service and a system unit cannot reach it.
+
+If it works when you start it by hand but not at login, the usual cause is that
+your user session does not linger:
+
+```bash
+loginctl enable-linger $USER
+```
+
+If it starts before the audio stack is ready, it will log a failure and retry,
+because the unit sets `Restart=on-failure`. Repeated restarts that never settle
+usually mean the profile names a device that is not connected.
+
+### `watch` is running but nothing happens when the speaker returns
+
+`watch` only reapplies when **every** device in the profile is present. Check
+what it is waiting for:
+
+```bash
+speakersync profiles
+pactl list short sinks
+```
+
+A Bluetooth device whose MAC rotates comes back under a different sink name, so
+the profile no longer matches. See "The MAC changes between sessions" above.
+
+Note also that `pactl subscribe` events are unreliable under pipewire-pulse, so
+`watch` may take up to its interval (3 seconds by default) to notice. Shorten
+it with `--interval` if that matters.
+
+### Routing covers fewer devices than expected
+
+```bash
+speakersync status
+```
+
+Anything listed as `(skipped)` was not connected when the route was applied,
+which happens with `--allow-missing`. Reconnect it and reapply.
+
+If `status` warns that some modules are no longer loaded, a device went away
+and took its loopback with it. Reapply the profile, or `speakersync stop` to
+clear the stale state.
+
 ### Running as root
 
 `pactl` fails under `sudo`, because the audio server is a per-user session

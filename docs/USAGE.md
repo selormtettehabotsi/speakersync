@@ -199,7 +199,42 @@ speakersync profiles
 speakersync load desk
 ```
 
-## 9. Check and tear down
+## 9. Keep it working across reconnects
+
+Power-cycling a Bluetooth speaker destroys its loopback. Instead of rerunning
+`load` each time:
+
+```bash
+speakersync watch desk
+```
+
+This applies the profile straight away if everything is connected, then keeps
+checking and reapplies the moment all of the devices are back. It waits for
+*all* of them deliberately: routing to a subset would silently leave you with
+one speaker and never revisit it.
+
+Leave it running in a terminal, or install it so it starts at login:
+
+```bash
+speakersync install-service desk --enable
+```
+
+Check on it with:
+
+```bash
+systemctl --user status speakersync.service
+```
+
+If the device is off and you want sound through the rest meanwhile:
+
+```bash
+speakersync load desk --allow-missing
+```
+
+Anything skipped is listed in `speakersync status`, so a partial route never
+looks like a complete one.
+
+## 10. Check and tear down
 
 ```bash
 speakersync status
@@ -256,5 +291,9 @@ Clean up with `pactl unload-module <index>` for each fake sink.
 | `speakersync profiles` | List saved profiles |
 | `speakersync status` | Show active route and delays |
 | `speakersync stop` | Tear down and restore normal output |
+| `... --allow-missing` | Route to connected sinks only, warn about the rest |
+| `speakersync watch desk` | Reapply a profile whenever its devices reconnect |
+| `speakersync install-service desk` | Restore a profile on login via systemd |
+| `speakersync uninstall-service` | Remove that unit |
 
 Profiles live in `~/.config/speakersync/profiles.json`.

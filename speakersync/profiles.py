@@ -90,6 +90,7 @@ class State:
     offsets_source: str = OFFSETS_MANUAL
     previous_default_sink: str = ""
     profile: str = ""
+    skipped_sinks: list[str] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -103,6 +104,7 @@ class State:
             delays=[float(d) for d in data.get("delays", [])],
             base_latency_ms=float(data.get("base_latency_ms", 0.0)),
             offsets_source=str(data.get("offsets_source", OFFSETS_MANUAL)),
+            skipped_sinks=[str(s) for s in data.get("skipped_sinks", [])],
             previous_default_sink=str(data.get("previous_default_sink", "")),
             profile=str(data.get("profile", "")),
         )

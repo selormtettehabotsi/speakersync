@@ -275,6 +275,7 @@ def test_apply_calibrate_marks_the_profile_as_calibrated(tmp_path, monkeypatch):
         calibrate=True,
         base_latency=None,
         dry_run=False,
+        allow_missing=False,
         name="desk",
     )
 

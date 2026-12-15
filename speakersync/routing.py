@@ -85,12 +85,36 @@ def plan(
     return commands
 
 
+def _missing_sink_error(missing: list[str], from_profile: str) -> RoutingError:
+    """A device named in a saved profile is a different problem from a typo.
+
+    Telling someone to run `devices` when their speaker is simply switched off
+    is unhelpful: it cannot list a sink that is genuinely absent.
+    """
+    names = ", ".join(missing)
+    if from_profile:
+        return RoutingError(
+            f"Device(s) in profile '{from_profile}' are not connected: {names}",
+            remediation=(
+                "Switch the device on and reconnect it, then try again. "
+                f"To route to the rest meanwhile: speakersync load {from_profile} "
+                "--allow-missing. To reapply automatically when it returns: "
+                f"speakersync watch {from_profile}"
+            ),
+        )
+    return RoutingError(
+        f"Sink(s) not found: {names}",
+        remediation="List connected outputs with 'speakersync devices'.",
+    )
+
+
 def apply(
     sinks: list[str],
     delays: list[float],
     base_ms: float = BASE_LATENCY_MS,
     profile_name: str = "",
     offsets_source: str = profiles.OFFSETS_MANUAL,
+    allow_missing: bool = False,
 ) -> profiles.State:
     _validate(sinks, delays)
 
@@ -100,11 +124,22 @@ def apply(
 
     available = {s.name for s in audio.list_sinks(include_virtual=True)}
     missing = [s for s in sinks if s not in available]
+    skipped: list[str] = []
     if missing:
-        raise RoutingError(
-            f"Sink(s) not found: {', '.join(missing)}",
-            remediation="List connected outputs with 'speakersync devices'.",
-        )
+        if not allow_missing:
+            raise _missing_sink_error(missing, profile_name)
+        present = [(s, d) for s, d in zip(sinks, delays, strict=True) if s in available]
+        if not present:
+            raise RoutingError(
+                f"None of the requested sinks are connected: {', '.join(missing)}",
+                remediation=(
+                    "Reconnect at least one device, then try again. "
+                    "List what is connected with 'speakersync devices'."
+                ),
+            )
+        skipped = list(missing)
+        sinks = [s for s, _ in present]
+        delays = [d for _, d in present]
 
     previous_default = audio.get_default_sink()
     indices: list[int] = []
@@ -140,6 +175,7 @@ def apply(
         offsets_source=offsets_source,
         previous_default_sink=previous_default,
         profile=profile_name,
+        skipped_sinks=skipped,
     )
     profiles.save_state(state)
     return state
@@ -170,3 +206,20 @@ def teardown() -> list[int]:
 
 def status() -> profiles.State:
     return profiles.load_state()
+
+
+def route_is_live(state: profiles.State | None = None) -> bool:
+    """Whether the modules this route recorded are still loaded.
+
+    When a Bluetooth device disappears its loopback goes with it, so stored
+    indices alone do not mean audio is still flowing.
+    """
+    if state is None:
+        state = profiles.load_state()
+    if not state.module_indices:
+        return False
+    try:
+        loaded = audio.list_module_indices()
+    except PactlCommandError:
+        return False
+    return all(index in loaded for index in state.module_indices)

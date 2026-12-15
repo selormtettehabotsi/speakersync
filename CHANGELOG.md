@@ -47,6 +47,18 @@ All notable changes to this project are documented here. The format follows
   0 to 500ms refused as a failed capture. Wired into `apply --calibrate` and
   `calibrate <name>`.
 
+- Persistence (M4): `watch <name>` reapplies a profile whenever every device in
+  it reconnects, and `install-service <name>` writes a systemd user unit that
+  restores a profile on login by running `watch`. The watcher wakes early on
+  sound-server events but re-reads the sink list every interval regardless,
+  because `pactl subscribe` under pipewire-pulse is known to miss sink events.
+- `--allow-missing` on `apply` and `load` routes to the connected sinks and
+  records the rest in `skipped_sinks`, which `status` reports. Loading a
+  profile whose device is switched off now says the device is known but
+  disconnected, rather than telling you to list devices that cannot show it.
+- `status` warns when a route's modules are no longer loaded, which is what a
+  Bluetooth device taking its loopback with it looks like.
+
 ### Fixed
 
 - Server detection tests for PipeWire before PulseAudio. `pipewire-pulse`
