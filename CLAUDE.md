@@ -71,6 +71,23 @@ These are load-bearing. Violating one produces a tool that does not work.
 - `systemctl disable` reads the unit file to learn which symlinks it owns, so
   disable before unlinking or `default.target.wants` is left pointing at
   nothing.
+- `pactl list short` lines end with a trailing tab, so a line-anchored regex
+  such as `/sink_name=fake_b$/` never matches. Split on tabs and compare the
+  field, which is what `audio.py` does. The `$`-anchored patterns in
+  `bluetooth.py` are safe only because D-Bus paths genuinely end at the path.
+- A name in `profile_name` does not mean a profile exists. `apply --name` is
+  given a name to create; only `load`, `calibrate --apply` and the watcher are
+  working from one already on disk, which is why `from_saved_profile` is
+  explicit rather than inferred.
+- `sounddevice` imports on `libportaudio2` alone but enumerates nothing without
+  `libasound2-plugins`, the ALSA-to-PulseAudio bridge. With it, PortAudio
+  reports one device named `pulse`. `count_input_devices` is the check that
+  separates "importable" from "can record"; do not treat the import as proof.
+- A non-editable `pip install .` in a venv is as misleading as the `pipx` case,
+  and harder to spot: the console script loads `site-packages` while a
+  `python -c` check run from the project directory loads the source, so the
+  import check reports the edit is live while the command keeps the old
+  behaviour. Verify from outside the project directory.
 
 ## Status
 
@@ -93,14 +110,25 @@ injected delays of 60, 180 and 300ms. It found three bugs, all since fixed:
 into the calibration median, and `uninstall-service` stranding a systemd
 symlink.
 
+A fourth session, on the same WSL PulseAudio 17.0 stack, installed
+`libasound2-plugins` and so exercised the real `sounddevice` capture path for
+the first time, end to end through `measure_offsets` and through
+`apply --calibrate`. Against delays injected by `module-loopback` it measured
+46.2ms for 60, 169.6ms for 180 and 288.5ms for 300: proportional, with a
+near-constant bias of about 12ms that is the harness's own reference loopback,
+which delivers 15.1ms when asked for 1. The prominence floor kept 5 captures of
+5 on both sinks, so it does not reject genuine ones. The measured offset was
+confirmed to reach the server: a 167.7ms measurement produced
+`latency_msec=187` against `latency_msec=20` on the other device, which is the
+offset plus the 20ms floor. A 60-point regression covering routing, D1,
+`--allow-missing`, the watcher, the full systemd lifecycle and teardown passed
+completely. It found one bug, since fixed: a failed `apply --name` advising
+`load NAME` and `watch NAME` for a profile it had not saved.
+
 **Not yet validated on hardware:** `nmcli` band detection, whether two
 simultaneous Bluetooth streams actually stutter on this radio, and the one part
 of calibration no stand-in can cover, which is whether a chirp survives a room
-and a microphone. The 180ms reference remains the gate for that. `sounddevice`
-capture itself is also unexercised: PortAudio needs `libasound2-plugins` to
-reach the server, which would not install on the test machine, so the capture
-path was verified through `parecord` instead while the code still uses
-`sounddevice`.
+and a microphone. The 180ms reference remains the gate for that.
 
 If `doctor` reports a problem on the reference configuration described above
 (unprivileged, `pactl` present, PipeWire 1.0.5, one adapter, one or two

@@ -116,3 +116,11 @@ All notable changes to this project are documented here. The format follows
   which symlinks it owns, so removing the file first left systemd reporting a
   unit as not-found while the symlink remained. Found by loading the unit
   under a real systemd user manager.
+- A failed `apply --name NAME` no longer advises commands that cannot work.
+  When a device was absent it reported the profile as the problem and pointed
+  at `load NAME --allow-missing` and `watch NAME`, but the profile is written
+  only after a successful apply, so both failed with "No profile named NAME".
+  Whether the name refers to something on disk is now the caller's to state:
+  `load`, `calibrate --apply` and the watcher say so, a direct `apply` does
+  not, and `apply` gets advice about the command just typed. Found against a
+  real PulseAudio server.

@@ -270,6 +270,26 @@ pipx reinstall speakersync
 
 Or install editable in a venv for development.
 
+A plain `pip install .` into a venv has the same problem in a form that is
+harder to spot, because it can look fixed from the project directory. The
+console script runs with its own directory on `sys.path`, not yours, so it
+loads the copy in `site-packages`. A `python -c` check run from the project
+directory loads your source instead, because the current directory comes
+first. The two then disagree, and the import check says the edit is live while
+the command keeps the old behaviour.
+
+Ask the command itself, from somewhere else:
+
+```bash
+cd /tmp && python -c "import speakersync.routing as r; print(r.__file__)"
+```
+
+A path inside `site-packages` means a stale copy. Reinstall it editable:
+
+```bash
+pip install -e . --no-deps --force-reinstall
+```
+
 ### The systemd unit does not start at login
 
 ```bash
