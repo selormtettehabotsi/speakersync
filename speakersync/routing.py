@@ -85,26 +85,38 @@ def plan(
     return commands
 
 
-def _missing_sink_error(missing: list[str], from_profile: str) -> RoutingError:
+def _missing_sink_error(
+    missing: list[str], profile_name: str, from_saved_profile: bool
+) -> RoutingError:
     """A device named in a saved profile is a different problem from a typo.
 
     Telling someone to run `devices` when their speaker is simply switched off
     is unhelpful: it cannot list a sink that is genuinely absent.
+
+    `profile_name` alone cannot decide the wording. `apply --name desk` carries a
+    name for a profile that does not exist yet, and naming it in the remediation
+    sends the user to `load desk` and `watch desk`, both of which fail with "No
+    profile named 'desk'" because this very call aborted before saving it. Only
+    the caller knows whether the name refers to something already on disk.
     """
     names = ", ".join(missing)
-    if from_profile:
+    if from_saved_profile and profile_name:
         return RoutingError(
-            f"Device(s) in profile '{from_profile}' are not connected: {names}",
+            f"Device(s) in profile '{profile_name}' are not connected: {names}",
             remediation=(
                 "Switch the device on and reconnect it, then try again. "
-                f"To route to the rest meanwhile: speakersync load {from_profile} "
+                f"To route to the rest meanwhile: speakersync load {profile_name} "
                 "--allow-missing. To reapply automatically when it returns: "
-                f"speakersync watch {from_profile}"
+                f"speakersync watch {profile_name}"
             ),
         )
     return RoutingError(
-        f"Sink(s) not found: {names}",
-        remediation="List connected outputs with 'speakersync devices'.",
+        f"Device(s) not connected: {names}",
+        remediation=(
+            "Switch the device on and reconnect it, then try again. To route to "
+            "the rest meanwhile, add --allow-missing to the same command. If the "
+            "name is wrong, list connected outputs with 'speakersync devices'."
+        ),
     )
 
 
@@ -116,6 +128,7 @@ def apply(
     offsets_source: str = profiles.OFFSETS_MANUAL,
     allow_missing: bool = False,
     clear_pause: bool = True,
+    from_saved_profile: bool = False,
 ) -> profiles.State:
     _validate(sinks, delays)
 
@@ -128,7 +141,7 @@ def apply(
     skipped: list[str] = []
     if missing:
         if not allow_missing:
-            raise _missing_sink_error(missing, profile_name)
+            raise _missing_sink_error(missing, profile_name, from_saved_profile)
         present = [(s, d) for s, d in zip(sinks, delays, strict=True) if s in available]
         if not present:
             raise RoutingError(

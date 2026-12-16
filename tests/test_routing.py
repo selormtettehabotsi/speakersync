@@ -219,7 +219,9 @@ def test_apply_unloads_partial_route_when_a_module_fails(fake_pactl):
 def test_missing_sink_from_a_profile_says_the_device_is_offline(fake_pactl):
     """D1: a known device that is switched off is not a typo."""
     with pytest.raises(RoutingError) as excinfo:
-        routing.apply(["bluez_output.gone"], [0], profile_name="desk")
+        routing.apply(
+            ["bluez_output.gone"], [0], profile_name="desk", from_saved_profile=True
+        )
 
     assert "not connected" in excinfo.value.message
     assert "desk" in excinfo.value.message
@@ -231,7 +233,8 @@ def test_missing_sink_without_a_profile_still_suggests_devices(fake_pactl):
     with pytest.raises(RoutingError) as excinfo:
         routing.apply(["typo_sink"], [0])
 
-    assert "not found" in excinfo.value.message
+    assert "not connected" in excinfo.value.message
+    assert "typo_sink" in excinfo.value.message
     assert "speakersync devices" in (excinfo.value.remediation or "")
 
 
@@ -303,3 +306,44 @@ def test_apply_lifts_a_pause_for_a_user_but_not_for_a_watcher(fake_pactl):
         ["alsa_output.analog-stereo", "bluez_output.speaker"], [0.0, 180.0], clear_pause=False
     )
     assert profiles.is_paused()
+
+
+def test_apply_with_a_name_does_not_advise_loading_a_profile_it_never_saved() -> None:
+    """`apply --name desk` aborting on an absent device must not point at `load desk`.
+
+    The profile is saved only after a successful apply, so naming it in the
+    remediation sends the user to two commands that both fail with "No profile
+    named 'desk'". Observed on a real PulseAudio server.
+    """
+    with mock.patch.object(audio, "list_sinks", return_value=[]):
+        with pytest.raises(RoutingError) as caught:
+            routing.apply(["gone"], [0.0], profile_name="desk")
+
+    message = f"{caught.value} {caught.value.remediation}"
+    assert "load desk" not in message
+    assert "watch desk" not in message
+    assert "profile 'desk'" not in message
+    assert "--allow-missing" in message
+    assert "gone" in message
+
+
+def test_loading_a_saved_profile_still_names_it_in_the_remediation() -> None:
+    with mock.patch.object(audio, "list_sinks", return_value=[]):
+        with pytest.raises(RoutingError) as caught:
+            routing.apply(["gone"], [0.0], profile_name="desk", from_saved_profile=True)
+
+    message = f"{caught.value} {caught.value.remediation}"
+    assert "profile 'desk'" in message
+    assert "speakersync load desk --allow-missing" in message
+    assert "speakersync watch desk" in message
+
+
+def test_an_unnamed_apply_still_explains_both_causes() -> None:
+    """A bare `apply --sinks` can fail from a typo or from a switched-off speaker."""
+    with mock.patch.object(audio, "list_sinks", return_value=[]):
+        with pytest.raises(RoutingError) as caught:
+            routing.apply(["gone"], [0.0])
+
+    message = f"{caught.value} {caught.value.remediation}"
+    assert "--allow-missing" in message
+    assert "speakersync devices" in message

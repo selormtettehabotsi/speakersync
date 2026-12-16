@@ -262,6 +262,7 @@ def watch_profile(
                         profile_name=profile.name,
                         offsets_source=profile.offsets_source,
                         clear_pause=False,
+                        from_saved_profile=True,
                     )
                     if profiles.is_paused():
                         # `stop` landed while the route was being built. Undo it:

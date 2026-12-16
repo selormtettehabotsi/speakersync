@@ -146,6 +146,7 @@ def _run_route(
     name: str,
     offsets_source: str = profiles.OFFSETS_MANUAL,
     allow_missing: bool = False,
+    from_saved_profile: bool = False,
 ) -> profiles.State | None:
     """Resolve the latency floor, then either print the plan or apply it."""
     floor = routing.resolve_base_latency(sinks, override)
@@ -163,6 +164,7 @@ def _run_route(
         profile_name=name,
         offsets_source=offsets_source,
         allow_missing=allow_missing,
+        from_saved_profile=from_saved_profile,
     )
     print(f"Routing to {len(state.sinks)} output(s) via '{state.virtual_sink}'.")
     for sink, delay in zip(state.sinks, state.delays, strict=True):
@@ -245,6 +247,7 @@ def cmd_calibrate(args: argparse.Namespace) -> int:
             dry_run=False,
             name=profile.name,
             offsets_source=profiles.OFFSETS_CALIBRATED,
+            from_saved_profile=True,
         )
     else:
         print(f"Apply it with: speakersync load {profile.name}")
@@ -262,6 +265,7 @@ def cmd_load(args: argparse.Namespace) -> int:
         profile.name,
         offsets_source=profile.offsets_source,
         allow_missing=args.allow_missing,
+        from_saved_profile=True,
     )
     if state is not None:
         print(f"Applied profile '{profile.name}'.")
