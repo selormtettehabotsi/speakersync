@@ -1,3 +1,5 @@
+<img src="design/speakersync-mark.svg" alt="" width="64">
+
 # SpeakerSync
 
 Route one audio stream to several Linux outputs at once, align them with a
